@@ -1,5 +1,9 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Paycheck to fund</title>
+<title>Race to a billion</title>
+<meta name="description" content="Start at 22 with $10,000 and a first job. Pick stocks, open your own hedge fund, and try to make $1 billion before you turn 60. Free, no sign-up.">
+<link rel="canonical" href="https://ryanfan394-del.github.io/race-to-a-billion/"><link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%227%22%20fill%3D%22%23b80d68%22/%3E%3Cpath%20d%3D%22M4%2026L11%2018L16%2021L25%208%22%20fill%3D%22none%22%20stroke%3D%22%23fff%22%20stroke-width%3D%223.5%22%20stroke-linejoin%3D%22round%22%20stroke-linecap%3D%22round%22/%3E%3Ccircle%20cx%3D%2225%22%20cy%3D%228%22%20r%3D%223.6%22%20fill%3D%22%23fff%22/%3E%3C/svg%3E"><link rel="apple-touch-icon" href="icon.png">
+<meta name="theme-color" content="#bfe3ee" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#12303c" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website"><meta property="og:title" content="Race to a billion"><meta property="og:description" content="Start at 22 with $10,000 and a first job. Pick stocks, open your own hedge fund, and try to make $1 billion before you turn 60. Free, no sign-up."><meta property="og:url" content="https://ryanfan394-del.github.io/race-to-a-billion/"><meta property="og:image" content="https://ryanfan394-del.github.io/race-to-a-billion/share.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="claude:search" content="A turn-based investing game and business simulator. The player picks a job, gets paid every six months, and puts money into made-up stocks, rental property or cash until they can open their own hedge fund, then sets fees, bets for or against stocks, borrows, and races to $1 billion before age 60. A stats screen keeps every finished game. A history screen charts wealth and each stock with every past move marked. Net worth is drawn as a pink route climbing a pale blue survey map.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
@@ -7,10 +11,11 @@
 :root{color-scheme:light dark;--sea:light-dark(#bfe3ee,#12303c);--land:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e9f1ee);--soft:light-dark(#4a5c66,#a3b6bd);--line:light-dark(#d3d8cb,#2a414c);--contour:light-dark(#a8551b,#d9925c);--route:light-dark(#b80d68,#ff6bb5);--onroute:light-dark(#fff,#2a0418);--up:light-dark(#0a6b4a,#6fd3a8);--down:light-dark(#a8321b,#ff9c80)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--land);color:var(--ink);font:16px/1.5 Overpass,"Trebuchet MS",sans-serif;overflow-x:clip;padding-bottom:calc(124px + env(safe-area-inset-bottom,0px))}
+body{margin:0;background:var(--land);color:var(--ink);font:16px/1.5 Overpass,"Trebuchet MS",sans-serif;overflow-x:clip;}
+body.hasbar{padding-bottom:calc(112px + env(safe-area-inset-bottom,0px))}
 .band{padding-block:24px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
 .in{max-width:1080px;margin:auto}
-.sea{background:var(--sea);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 20px);padding-bottom:0}
+.sea{background:var(--sea);padding-top:20px;padding-bottom:0}
 h1{font-size:clamp(34px,7vw,52px);line-height:1.05;margin:0 0 12px;font-weight:800;text-wrap:balance}
 h2{font-size:23px;line-height:1.2;margin:0 0 6px;font-weight:800}h3{font-size:18px;margin:0;line-height:1.25}
 p{margin:0 0 10px;max-width:66ch}.soft{color:var(--soft)}small{font-size:14px}
@@ -30,7 +35,7 @@ button:focus-visible,summary:focus-visible{outline:3px solid var(--route);outlin
 .review tr.soft{color:var(--soft)}.review td:nth-child(3){white-space:nowrap}
 table{border-collapse:collapse;width:100%;font-size:15px}td,th{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}th{font-weight:600;color:var(--soft);border:0}td:first-child,th:first-child{text-align:left;padding-left:0}
 ul.plain{margin:0 0 10px;padding-left:20px}ul.plain li{margin-bottom:4px}
-.jobs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));margin:18px 0 24px}.jobs .job{font-weight:400}.job{text-align:left;padding:16px;background:var(--land);font-weight:400;display:block}.job strong{display:block;font-size:22px;font-weight:800;margin-bottom:6px}.job span{display:block;margin-top:4px;line-height:1.4}
+.jobs{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));margin:18px 0 24px}.jobs .job{font-weight:400}.job{text-align:left;padding:16px;background:var(--land);font-weight:400;display:flex;flex-direction:column;justify-content:flex-start}.job strong{display:block;font-size:22px;font-weight:800;margin-bottom:6px}.job span{display:block;margin-top:4px;line-height:1.4}
 .bar{position:fixed;inset:auto 0 0;background:var(--land);border-top:2px solid var(--ink);padding:10px max(5vw,16px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(5vw,16px,env(safe-area-inset-left,0px))}.bar .in{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}.totals{flex:1 1 300px;display:flex;justify-content:space-between;gap:4px 14px;font-size:15px;line-height:1.2}.acts{flex:1 1 260px;display:flex;gap:10px}.acts .go{flex:1}
 .pos{display:flex;flex-wrap:wrap;gap:2px 16px;background:var(--sea);border-radius:6px;padding:8px 12px;margin-top:8px;font-size:15px}
 details{border-top:1.5px solid var(--line);padding:12px 0}summary{cursor:pointer;font-weight:600;min-height:28px}details p{margin-top:8px}
@@ -48,13 +53,22 @@ select{font:inherit;font-weight:600;min-height:44px;width:100%;max-width:420px;p
 .when{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}.when button{flex:0 0 52px;font-size:20px;padding:0}.when h2{margin:0;text-align:center}
 .did{list-style:none;margin:0 0 10px;padding:0}.did li{padding:6px 0;border-top:1px solid var(--line)}
 .move{display:block;width:100%;text-align:left;border:0;border-top:1.5px solid var(--line);border-radius:0;padding:12px 0;font-weight:400;line-height:1.45}.move[aria-current=true]{box-shadow:inset 4px 0 var(--route);padding-left:14px}
+.site{background:var(--sea);border-bottom:1.5px solid var(--ink);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-block:calc(env(safe-area-inset-top,0px) + 4px) 4px}
+.site .in,.foot .in{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0 18px}.site a,.foot a{color:inherit;display:inline-flex;align-items:center;min-height:44px}
+.site a{text-decoration:none;font-weight:600}.site .home{font-weight:800;font-size:18px;gap:9px}.site .home svg{width:28px;height:28px;flex:none}.site nav{display:flex;gap:18px}.site a:hover,.site a[aria-current]{text-decoration:underline;text-decoration-thickness:2.5px;text-underline-offset:6px;text-decoration-color:var(--route)}.site a:focus-visible,.foot a:focus-visible{outline:3px solid var(--route);outline-offset:2px}
+@media(max-width:385px){.site .home{font-size:16px;gap:7px}.site nav{gap:12px;font-size:15px}.site .in{gap:0 8px}}
+.foot{background:var(--sea);font-size:14px}.foot p{margin:0}.foot nav{display:flex;flex-wrap:wrap;gap:0 18px}
+.climb{display:block;width:100vw;margin-left:calc(50% - 50vw);height:clamp(190px,30vw,300px);margin-top:4px}
+.steps{padding-left:22px;margin:0}.steps li{margin-bottom:10px;max-width:66ch}.steps li::marker{font-weight:800}
 section{margin-bottom:34px}[hidden]{display:none!important}
 </style></head><body>
+<header class="band site"><div class="in"><a class="home" href="#"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#b80d68"/><path d="M4 26L11 18L16 21L25 8" fill="none" stroke="#fff" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="25" cy="8" r="3.6" fill="#fff"/></svg>Race to a billion</a><nav aria-label="Main"><a href="#how-to-play">How to play</a><a href="#stats">Stats</a></nav></div></header>
 <main id="app"></main>
+<footer class="band foot"><div class="in"><p>A game, not investment advice. The companies are made up.</p><nav aria-label="Footer"><a href="#how-to-play">How to play</a><a href="https://github.com/ryanfan394-del/race-to-a-billion">Code on GitHub</a></nav></div></footer>
 <script src="history.js"></script><script src="engine.js"></script>
 <script>{
 const E = Engine, $ = E.money, app = document.getElementById("app"), KEY = "paycheck-to-fund";
-let g = null, undo = [], asking = false, pickFees = null, view = null, cameFrom = 0, statsOpen = false;   // view = the history screen: {who: "wealth" or a stock, t: the turn picked}
+let g = null, undo = [], asking = false, pickFees = null, view = null, cameFrom = 0;   // view = the history screen: {who: "wealth" or a stock, t: the turn picked}
 const opened = new Set(), fold = (id, title, body) => `<details id="${id}" ${opened.has(id) ? "open" : ""}><summary>${title}</summary>${body}</details>`;
 const pct = (x, d = 0) => +(x * 100).toFixed(d) === 0 ? (0).toFixed(d) + "%" : (x > 0 ? "+" : x < 0 ? "\u2212" : "") + Math.abs(x * 100).toFixed(d) + "%";
 const tone = (x) => x > 0.0005 ? "up" : x < -0.0005 ? "down" : "";
@@ -95,19 +109,38 @@ const CAREERS = {   // [what only you get, the catch]
   teacher: ["Never laid off, cheaper living, and a pension that keeps paying after you open your fund", "Low pay"] };
 function start() {
   const J = E.JOBS, b = best();
-  app.innerHTML = `<div class="band sea" style="padding-bottom:36px"><div class="in"><h1>Race to a billion</h1>
-  <p>You're 22 with $10,000 and a first job. Save $100,000, open your own fund, and reach $1 billion before you turn 60. Every turn is six months.${b ? ` Your fastest so far: <b>age ${b}</b>.` : ""}</p>
-  <h2 style="margin-top:22px">Pick your career</h2><div class="jobs">${Object.keys(J).map((k) => `<button class="job" data-job="${k}"><strong>${J[k].name}</strong><span>${CAREERS[k][0]}.</span><span class="soft">${CAREERS[k][1]}.</span><span class="num"><b>${$(J[k].pay)}</b>${J[k].bonus ? ` plus up to ${$(J[k].bonus * 1.4)}` : ""} every six months</span></button>`).join("")}</div>
-  <p class="soft">Pay is after tax. Living costs are ${$(E.RULES.costs)} every six months, or ${$(J.teacher.costs)} for the teacher.</p></div></div>
-  <div class="band"><div class="in">${games().length ? `<div class="btns" style="margin:0 0 20px"><button data-act="stats">Your stats</button></div>` : ""}${how()}</div></div>`;
+  app.innerHTML = `<div class="band sea"><div class="in"><h1>Can you make a billion by 60?</h1>
+  <p>You're 22 with $10,000 and a first job. Save $100,000, open your own fund, and reach $1 billion before you turn 60. Every turn is six months.${b ? ` Your fastest so far: <b>age ${b}</b>.` : ""}</p></div><svg class="climb" id="climb" role="img" aria-label="A route climbing from $10,000 to $100,000 and up to $1 billion"></svg></div>
+  <div class="band" style="padding-bottom:36px"><div class="in"><h2>Pick your career to start</h2><div class="jobs">${Object.keys(J).map((k) => `<button class="job" data-job="${k}"><strong>${J[k].name}</strong><span>${CAREERS[k][0]}.</span><span class="soft">${CAREERS[k][1]}.</span><span class="num"><b>${$(J[k].pay)}</b>${J[k].bonus ? ` plus up to ${$(J[k].bonus * 1.4)}` : ""} every six months</span></button>`).join("")}</div>
+  <p class="soft">Pay is after tax. Living costs are ${$(E.RULES.costs)} every six months, or ${$(J.teacher.costs)} for the teacher.</p></div></div>`;
+  climb();
 }
-const how = () => fold("how", "How the game works", `
-  <p><b>Growth and P/E.</b> P/E is the price compared with yearly profit, so a P/E of 20 means you pay $20 for each $1 of profit. Fast growers deserve a higher one. Slow growth with a high P/E is usually a bad deal.</p>
-  <p><b>What moves a stock.</b> The whole market, the part of the economy listed on its card, its own news and price, and luck. High debt makes it fall harder.</p>
-  <p><b>Property.</b> You put 25% down plus 3% in fees and pay interest only. Selling takes six months and costs 6%.</p>
-  <p><b>Your fund.</b> You can bet up to 40% on one stock and 200% in total, so anything past 100% is borrowed. Investors compare you with an index fund. The bigger you get, the less your good ideas earn.</p>
-  <p><b>Why rates can pass 10%.</b> They really did, from 1980 to 1985, when the Federal Reserve raised rates to stop high inflation. If your game lands in those years, savings pay well, mortgages cost a lot and high debt hurts.</p>
-  <p class="soft">The market follows real history from 1975 to 2026 in a shuffled order. The companies are made up. Stock history: Robert Shiller. Home prices: FHFA HPI. This is a game, not investment advice.</p>`);
+// The picture on the front page
+function climb() {
+  const el = document.getElementById("climb"); if (!el) return;
+  const W = el.clientWidth, H = el.clientHeight, P = [[.05, .86], [.16, .74], [.24, .78], [.36, .56], [.45, .62], [.6, .36], [.68, .44], [.86, .17]].map(([a, b]) => [a * W, b * H]);
+  const hills = [0, 1, 2, 3].map((k) => { const b = H * (1 - k * .2); return `<path d="M-3 ${b} C ${W * .2} ${b - 8}, ${W * .3} ${b - H * .2}, ${W * .52} ${b - H * .2} S ${W * .82} ${b - H * .42}, ${W + 3} ${b - H * .3} V ${H + 3} H -3 Z" fill="var(--land)" fill-opacity=".3" stroke="var(--contour)" stroke-opacity=".45"/>`; }).join("");
+  const mark = ([x, y], t, a, dy) => `<circle cx="${x}" cy="${y}" r="7" fill="var(--land)" stroke="var(--ink)" stroke-width="2.5"/><text x="${x + (a === "end" ? -14 : a === "start" ? 14 : W < 600 ? -28 : 0)}" y="${y + dy}" text-anchor="${a}" fill="var(--ink)" stroke="var(--sea)" stroke-width="4" stroke-linejoin="round" paint-order="stroke" font-size="15" font-weight="700">${t}</text>`;
+  const [fx, fy] = P[7];
+  el.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  el.innerHTML = `${hills}<polyline points="${P.map((q) => q.join()).join(" ")}" fill="none" stroke="var(--route)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M${fx} ${fy}V${fy - 30}l24 8l-24 8" fill="var(--route)" stroke="var(--ink)" stroke-width="2.5" stroke-linejoin="round"/>
+  ${mark(P[0], "$10,000", "start", 14)}${mark(P[3], "$100,000: open your fund", "middle", -17)}${mark(P[7], "$1 billion", "end", -6)}`;
+}
+function howScreen() {
+  app.innerHTML = `<div class="band sea" style="padding-bottom:24px"><div class="in"><h1>How to play</h1><p style="margin:0">Go from $10,000 at 22 to $1 billion before you turn 60.</p></div></div>
+  <div class="band"><div class="in">
+  <section><h2>The race</h2><ol class="steps"><li><b>Get paid.</b> Pick a career. Every turn is six months of pay, minus living costs.</li><li><b>Invest.</b> Buy stocks and property with what's left.</li><li><b>Open your fund.</b> You need $100,000 and four turns with a fifth of your money in stocks, no more than 10% behind the market.</li><li><b>Reach $1 billion.</b> Earn fees by running other people's money. Your score is your age when you get there.</li></ol></section>
+  <div class="grid"><section><h2>Picking stocks</h2><p><b>P/E</b> is the price compared with yearly profit. At a P/E of 20, you pay $20 for each $1 of profit. Fast growers deserve a higher one, so slow growth with a high P/E is usually a bad deal.</p><p><b>News</b> can help or hurt. Each card also shows which part of the economy moves that stock.</p><p><b>Luck</b> is always part of it. A good pick can still lose, so spread your money out.</p></section>
+  <section><h2>Running your fund</h2><p>Bet for a stock if you think it will rise, or against it if you think it will fall. You can put up to 40% on one stock and 200% in total. Anything past 100% is borrowed.</p><p>Investors compare you with an index fund. Beat it and they add money. Fall behind and they leave.</p></section>
+  <section><h2>Property</h2><p>You put 25% down plus 3% in fees and collect rent. Selling takes six months and costs 6%.</p></section>
+  <section><h2>Is this real history?</h2><p>The market is. It follows 1975 to 2026 in a shuffled order, so you can't look up what's next. Interest rates really did pass 10% from 1980 to 1985.</p></section></div>
+  <p class="soft">Your game saves in this browser on this device. Stock history: Robert Shiller. Home prices: FHFA House Price Index.</p></div></div>
+  ${backBar()}`;
+}
+// Stats and How to play have their own links, so the browser's Back button works
+const page = () => ({ "#stats": "stats", "#how-to-play": "how" })[location.hash] || "game";
+const backBar = () => `<div class="bar"><div class="in"><div class="acts"><button class="go" data-act="game">${!g ? "Pick a career" : g.over ? "Back to your results" : "Back to the game"}</button></div></div></div>`;
 
 function shopBox() {
   if (!E.JOBS[g.job].shop) return "";
@@ -235,7 +268,7 @@ function playFund() {
   <div class="split num"><span>Investors' money <b>${short$(f.outside)}</b></span><span><b>${(w / 1e7).toFixed(w < 1e8 ? 1 : 0)}%</b> of the way to $1 billion</span></div></div>
   <svg id="map" role="img" aria-label="Your wealth since opening the fund, now ${short$(w)}"></svg></div></div>
   <div class="band"><div class="in">${fundRecap()}${newsBox()}${fundBox()}${ownBox()}
-  ${fold("prop", `Property${g.homes.length ? `: you own ${g.homes.length}` : ""}`, `<div class="grid" style="margin-top:10px">${g.homes.map(owned).join("")}${g.listings.map(forSale).join("")}</div>`)}${how()}${overBtns()}</div></div>${bar([["Fund", short$(E.fundSize(g))], ["For", Math.round(E.bets(g).long * 100) + "%"], ["Against", Math.round(E.bets(g).short * 100) + "%"]])}`;
+  ${fold("prop", `Property${g.homes.length ? `: you own ${g.homes.length}` : ""}`, `<div class="grid" style="margin-top:10px">${g.homes.map(owned).join("")}${g.listings.map(forSale).join("")}</div>`)}${overBtns()}</div></div>${bar([["Fund", short$(E.fundSize(g))], ["For", Math.round(E.bets(g).long * 100) + "%"], ["Against", Math.round(E.bets(g).short * 100) + "%"]])}`;
   map();
 }
 const overBtns = () => `<div class="btns">${asking ? `<button data-act="${asking}">${asking === "retire" ? "Yes, retire now" : "Yes, end this game"}</button><button data-act="keep">Keep playing</button>` : `<button data-act="askretire">Retire now</button><button data-act="ask">Start over</button>`}</div>`;
@@ -248,7 +281,7 @@ function play() {
   <div class="band"><div class="in">${E.canOpen(g) ? goalsBox() : ""}${recapBox()}${newsBox()}
   ${shopBox()}<section><h2>Stocks</h2><div class="grid">${g.companies.map(stockCard).join("")}</div></section>
   <section><h2>Property</h2><div class="grid">${g.homes.map(owned).join("")}${g.listings.map(forSale).join("")}</div></section>
-  ${E.canOpen(g) ? "" : goalsBox()}${how()}${overBtns()}</div></div>${bar([["Cash", short$(g.cash)], ["Stocks", short$(E.stockValue(g))], ["Total", short$(w)]])}`;
+  ${E.canOpen(g) ? "" : goalsBox()}${overBtns()}</div></div>${bar([["Cash", short$(g.cash)], ["Stocks", short$(E.stockValue(g))], ["Total", short$(w)]])}`;
   map();
 }
 function end() {
@@ -371,7 +404,7 @@ function statsScreen() {
   <section><h2>Best and worst calls ever</h2><table>${call(good, "Best")}${call(bad, "Worst")}</table></section>
   <section><h2>By career</h2><table><tr><th>Career</th><th>Games</th><th>Billions</th><th>Most money</th></tr>${jobs.map(([k, l]) => `<tr><td>${E.JOBS[k].name}</td><td>${l.length}</td><td>${l.filter((x) => x.how === "billion").length}</td><td>${short$(top(l, (x) => x.worth).worth)}</td></tr>`).join("")}</table></section>
   <section><h2>Past games</h2><table class="games"><tr><th>Game</th><th>Ended</th><th>Money</th></tr>${[...all].reverse().slice(0, 30).map((x) => `<tr><td><b>${HOW[x.how] || "Finished"}</b><br><span class="soft">${E.JOBS[x.job].name}${x.date ? `, ${new Date(x.date).toLocaleDateString()}` : ""}</span></td><td>Age ${x.age}</td><td>${short$(x.worth)}</td></tr>`).join("")}</table></section>` : ""}</div></div>
-  <div class="bar"><div class="in"><div class="acts"><button class="go" data-act="closestats">${g ? "Back to your results" : "Back"}</button></div></div></div>`;
+  ${backBar()}`;
 }
 
 function record() {   // keep every finished game once, and the fastest billion
@@ -382,7 +415,14 @@ function record() {   // keep every finished game once, and the fastest billion
   if (g?.over !== "billion") return;
   const b = best(); if (!b || E.age(g) < b) try { localStorage.setItem(BEST, E.age(g)); } catch {}
 }
-function draw() { save(); record(); statsOpen ? statsScreen() : !g ? start() : view ? historyScreen() : g.over ? end() : pickFees ? setup() : g.fund ? playFund() : play(); }
+function draw() {
+  save(); record();
+  const at = page();
+  at === "stats" ? statsScreen() : at === "how" ? howScreen() : !g ? start() : view ? historyScreen() : g.over ? end() : pickFees ? setup() : g.fund ? playFund() : play();
+  document.body.classList.toggle("hasbar", !!app.querySelector(".bar"));
+  for (const a of document.querySelectorAll(".site nav a")) a.hash === location.hash ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+}
+let gameScroll = 0;   // where you were in the game before opening another page
 function act(fn) { const before = JSON.stringify(g); if (fn()) undo.push(before); draw(); }
 
 app.addEventListener("click", (e) => {
@@ -390,8 +430,8 @@ app.addEventListener("click", (e) => {
   const d = b.dataset;
   if (d.chart) { seeHistory(d.chart); draw(); scrollTo(0, 0); }
   else if (d.turn) { const inList = b.classList.contains("move"), way = b.getAttribute("aria-label"); pickTurn(+d.turn); if (inList) document.getElementById("chart").scrollIntoView({ block: "start" }); else app.querySelector(`[aria-label="${way}"]`)?.focus(); }
-  else if (d.act === "stats") { statsOpen = true; draw(); scrollTo(0, 0); }
-  else if (d.act === "closestats") { statsOpen = false; draw(); scrollTo(0, 0); }
+  else if (d.act === "stats") { gameScroll = scrollY; location.hash = "stats"; }
+  else if (d.act === "game") location.hash = "";
   else if (d.act === "back") { view = null; draw(); scrollTo(0, cameFrom); }
   else if (d.job) { g = E.newGame(Math.floor(Math.random() * 2 ** 31), d.job); undo = []; draw(); scrollTo(0, 0); }
   else if (d.buy) act(() => E.buyStock(g, +d.buy, +d.amt));
@@ -413,7 +453,14 @@ app.addEventListener("click", (e) => {
   else if (d.act === "keep") { asking = false; draw(); }
   else if (d.act === "restart") { g = null; undo = []; asking = false; draw(); scrollTo(0, 0); }
 });
-addEventListener("resize", () => g && (view ? chart() : map()));
+addEventListener("resize", () => { climb(); chartOrMap(); });
+const chartOrMap = () => { if (g) document.getElementById("chart") ? chart() : map(); };
+document.addEventListener("click", (e) => {
+  const a = e.target.closest('a[href^="#"]'); if (!a) return;
+  if (page() === "game") gameScroll = scrollY;
+  if (a.getAttribute("href") === "#") { e.preventDefault(); if (view) { view = null; if (page() === "game") draw(); } page() === "game" ? scrollTo(0, 0) : (location.hash = ""); }
+});
+addEventListener("hashchange", () => { draw(); scrollTo(0, page() === "game" ? gameScroll : 0); });
 app.addEventListener("change", (e) => { if (e.target.id === "who") { seeHistory(e.target.value); draw(); document.getElementById("who").focus(); } });
 app.addEventListener("toggle", (e) => { if (e.target.id && e.target.isConnected) opened[e.target.open ? "add" : "delete"](e.target.id); }, true);
 function boot(data) {
