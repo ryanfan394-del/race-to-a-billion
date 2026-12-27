@@ -24,6 +24,8 @@ return = economy + clues + luck (see `moveStocks` in `engine.js`)
 
 - `index.html`: what you see and tap
 - `engine.js`: the rules of the game, with no page code
+- `font.woff2`: Mona Sans, under the open license in `font-license.txt`
+- `scripts/sample_game.js`: plays the winning game shown on the front page
 - `history.js`: real six-month market history the game shuffles
 - `tests/engine.test.js`: checks the rules. Run `node --test`
 - `scripts/simulate.js`: plays thousands of games to check balance. Run `node scripts/simulate.js 1000`
