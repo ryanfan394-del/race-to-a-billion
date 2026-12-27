@@ -185,3 +185,9 @@ test("saved prices match the returns the game showed", () => {
 test("a full game with its history stays small enough to save", () => {
   const g = ready(5); E.openFund(g); while (!g.over) { for (let i = 0; i < 5; i++) E.setBet(g, i, (i + g.turn) % 2 ? 0.4 : -0.3); E.endTurn(g); } assert.ok(JSON.stringify(g).length < 200000, `${JSON.stringify(g).length}`);
 });
+
+test("the stats summary counts picks that beat the market, and bets against that lagged it", () => {
+  const g = ready(); E.openFund(g); g.over = "retired";
+  g.log = [{ t: 0, did: [], market: 0.05, held: [["A", 0.4, 0.1], ["B", 0.2, 0.01], ["C", -0.2, -0.1], ["D", -0.2, 0.2]], events: [] }];
+  const s = E.summary(g); assert.equal(s.picks, 4); assert.equal(s.right, 2); assert.equal(s.how, "retired"); assert.equal(s.opened, 22); assert.ok(JSON.stringify(s).length < 600);
+});

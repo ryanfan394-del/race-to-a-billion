@@ -584,6 +584,15 @@ const Engine = (() => {
   function retire(g) { if (g.over) return false; g.over = "retired"; return true; }
   const age = (g, turn = g.turn) => RULES.startAge + turn / 2;
 
+  // One finished game, boiled down to what the stats page keeps
+  function summary(g) {
+    let picks = 0, right = 0;   // a pick is right if it beat the market that turn (or lagged it, when you bet against)
+    for (const l of g.log || []) for (const [, amount, moved] of l.held) { picks++; if (amount > 0 ? moved > l.market : moved < l.market) right++; }
+    const call = (c) => c && { name: c.name, dollars: Math.round(c.dollars), moved: c.moved, bet: c.bet };
+    return { id: g.seed + "-" + g.turn, job: g.job, how: g.over, age: age(g), worth: Math.round(netWorth(g)), opened: g.fund ? age(g, g.fund.opened) : null,
+      fund: g.fund ? [+(g.fund.track * 100).toFixed(1), +(g.fund.index * 100).toFixed(1)] : null, picks, right, best: call(g.best), worst: call(g.worst) };
+  }
+
   // Which real years the player lived through, e.g. ["1995 to 1998"]
   function yearsLived(g) {
     const out = [];
@@ -596,7 +605,7 @@ const Engine = (() => {
   }
   const money = (x) => (x < 0 ? "\u2212$" : "$") + Math.abs(Math.round(x)).toLocaleString("en-US");
 
-  return { startLog, actions, RULES, JOBS, SHOP, growShop, retire, age, borrowRate, shuffleHistory, COMPANIES, DRIVERS, FEES, fundSize, raiseQuote, bets, setBet, moveMoney, NEWS, PLACES, SHAPE, HIST, newGame, buyStock, sellStock, buyHome, listHome, homeCost, homeBlock, homeIncome,
+  return { summary, startLog, actions, RULES, JOBS, SHOP, growShop, retire, age, borrowRate, shuffleHistory, COMPANIES, DRIVERS, FEES, fundSize, raiseQuote, bets, setBet, moveMoney, NEWS, PLACES, SHAPE, HIST, newGame, buyStock, sellStock, buyHome, listHome, homeCost, homeBlock, homeIncome,
     endTurn, openFund, canOpen, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, edge, period, rateNow, mortgageRate, savingsRate, yearsLived, money };
 })();
 if (typeof module !== "undefined") module.exports = Engine;

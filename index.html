@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Paycheck to fund</title>
-<meta name="claude:search" content="A turn-based investing game and business simulator. The player picks a job, gets paid every six months, and puts money into made-up stocks, rental property or cash until they can open their own hedge fund, then sets fees, bets for or against stocks, borrows, and races to $1 billion before age 60. A history screen charts wealth and each stock with every past move marked. Net worth is drawn as a pink route climbing a pale blue survey map.">
+<meta name="claude:search" content="A turn-based investing game and business simulator. The player picks a job, gets paid every six months, and puts money into made-up stocks, rental property or cash until they can open their own hedge fund, then sets fees, bets for or against stocks, borrows, and races to $1 billion before age 60. A stats screen keeps every finished game. A history screen charts wealth and each stock with every past move marked. Net worth is drawn as a pink route climbing a pale blue survey map.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -26,6 +26,7 @@ button:focus-visible,summary:focus-visible{outline:3px solid var(--route);outlin
 .item{border-top:1.5px solid var(--line);padding:14px 0}.row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
 .facts{display:flex;flex-wrap:wrap;gap:2px 18px;margin:4px 0}.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.btns button{flex:1 1 0;padding-inline:8px}.btns+.btns{margin-top:8px}
 .news{margin:4px 0;font-weight:600}
+.games td+td{white-space:nowrap}
 .review tr.soft{color:var(--soft)}.review td:nth-child(3){white-space:nowrap}
 table{border-collapse:collapse;width:100%;font-size:15px}td,th{text-align:right;padding:6px 0 6px 8px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}th{font-weight:600;color:var(--soft);border:0}td:first-child,th:first-child{text-align:left;padding-left:0}
 ul.plain{margin:0 0 10px;padding-left:20px}ul.plain li{margin-bottom:4px}
@@ -37,6 +38,7 @@ details{border-top:1.5px solid var(--line);padding:12px 0}summary{cursor:pointer
 .meter{height:16px;border:1.5px solid var(--ink);border-radius:4px;display:flex;overflow:hidden;margin:10px 0 6px;position:relative}.meter i{display:block;height:100%}.meter .for{background:var(--route)}.meter .vs{background:var(--contour)}.meter::after{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:2px dashed var(--ink)}
 fieldset{border:0;padding:0;margin:0 0 18px}legend{font-weight:800;font-size:18px;padding:0;margin-bottom:4px}.btns button[aria-pressed=true]{background:var(--ink);color:var(--land)}
 .eco{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 30px}.eco div{background:var(--sea);border-radius:8px;padding:12px;line-height:1.25}.eco b{display:block;font-size:clamp(22px,6vw,30px);font-weight:800}
+.stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .item{padding:16px 0 18px}.item .news{margin:6px 0}details .btns{margin-bottom:8px}
 .big{font-size:30px;font-weight:800;line-height:1.1}
 .name{border:0;padding:6px 0;margin:-6px 0;min-height:0;font-size:18px;font-weight:800;text-align:left;text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px;text-decoration-color:var(--contour)}
@@ -52,13 +54,15 @@ section{margin-bottom:34px}[hidden]{display:none!important}
 <script src="history.js"></script><script src="engine.js"></script>
 <script>{
 const E = Engine, $ = E.money, app = document.getElementById("app"), KEY = "paycheck-to-fund";
-let g = null, undo = [], asking = false, pickFees = null, view = null, cameFrom = 0;   // view = the history screen: {who: "wealth" or a stock, t: the turn picked}
+let g = null, undo = [], asking = false, pickFees = null, view = null, cameFrom = 0, statsOpen = false;   // view = the history screen: {who: "wealth" or a stock, t: the turn picked}
 const opened = new Set(), fold = (id, title, body) => `<details id="${id}" ${opened.has(id) ? "open" : ""}><summary>${title}</summary>${body}</details>`;
 const pct = (x, d = 0) => +(x * 100).toFixed(d) === 0 ? (0).toFixed(d) + "%" : (x > 0 ? "+" : x < 0 ? "\u2212" : "") + Math.abs(x * 100).toFixed(d) + "%";
 const tone = (x) => x > 0.0005 ? "up" : x < -0.0005 ? "down" : "";
 const col = (x, d) => `<span class="num ${tone(x)}">${pct(x, d)}</span>`;
 const signed = (x) => (x >= 0 ? "+" : "") + $(x);
 const ageText = (t) => `Age ${Math.floor(E.age(g, t))}${t % 2 ? " and a half" : ""}`;
+const STATS = KEY + "-stats";
+const games = () => { try { return JSON.parse(localStorage.getItem(STATS)) || []; } catch { return []; } };
 const BEST = KEY + "-best", best = () => { try { return +localStorage.getItem(BEST) || null; } catch { return null; } };
 const save = () => { try { g ? localStorage.setItem(KEY, JSON.stringify(g)) : localStorage.removeItem(KEY); } catch {} };
 
@@ -95,7 +99,7 @@ function start() {
   <p>You're 22 with $10,000 and a first job. Save $100,000, open your own fund, and reach $1 billion before you turn 60. Every turn is six months.${b ? ` Your fastest so far: <b>age ${b}</b>.` : ""}</p>
   <h2 style="margin-top:22px">Pick your career</h2><div class="jobs">${Object.keys(J).map((k) => `<button class="job" data-job="${k}"><strong>${J[k].name}</strong><span>${CAREERS[k][0]}.</span><span class="soft">${CAREERS[k][1]}.</span><span class="num"><b>${$(J[k].pay)}</b>${J[k].bonus ? ` plus up to ${$(J[k].bonus * 1.4)}` : ""} every six months</span></button>`).join("")}</div>
   <p class="soft">Pay is after tax. Living costs are ${$(E.RULES.costs)} every six months, or ${$(J.teacher.costs)} for the teacher.</p></div></div>
-  <div class="band"><div class="in">${how()}</div></div>`;
+  <div class="band"><div class="in">${games().length ? `<div class="btns" style="margin:0 0 20px"><button data-act="stats">Your stats</button></div>` : ""}${how()}</div></div>`;
 }
 const how = () => fold("how", "How the game works", `
   <p><b>Growth and P/E.</b> P/E is the price compared with yearly profit, so a P/E of 20 means you pay $20 for each $1 of profit. Fast growers deserve a higher one. Slow growth with a high P/E is usually a bad deal.</p>
@@ -259,7 +263,7 @@ function end() {
   <div class="band"><div class="in">
   ${f ? `<section><h2>$100 invested with you</h2><div class="eco num" style="grid-template-columns:1fr 1fr;margin-bottom:0"><div><small>In your fund</small><b>${$(you)}</b></div><div><small>In an index fund</small><b>${$(idx)}</b></div></div></section>` : ""}
   ${g.best || g.worst ? `<section><div class="grid">${call(g.best, true)}${call(g.worst, false)}</div>${parts[0][1] > 0 ? `<p style="margin-top:6px">Most of ${f ? "the fund's" : "your stock"} gains came from <b>${parts[0][0]}</b>.</p>` : ""}</section>` : ""}
-  <div class="btns" style="margin:0 0 28px"><button class="go" data-act="restart">Play again</button>${g.log?.length ? `<button data-chart="wealth">See every move</button>` : ""}</div>
+  <div class="btns" style="margin:0 0 28px"><button class="go" data-act="restart">Play again</button>${g.log?.length ? `<button data-chart="wealth">See every move</button>` : ""}<button data-act="stats">Your stats</button></div>
   ${fold("money", "Where the money came from", `${f ? `<table>${line("When you opened the fund", f.openWorth, 0)}${line("Fees you kept, after costs and tax", f.fees)}${line("Gains on your own money in the fund", f.ownGain)}${line("Property, savings and living costs", w - f.openWorth - f.fees - f.ownGain)}</table>` : ""}<h3 style="margin-top:16px">${f ? "What moved the fund" : "What moved your stocks"}</h3><table>${line("Economy", y.economy || 0)}${line("Reading the clues", y.clues || 0)}${line("Luck", y.luck || 0)}</table>`)}
   ${fold("years", "The real years you played", `<table><tr><th>Years</th><th>Stock market</th></tr>${E.yearsLived(g).map((l) => `<tr><td>${l.from === l.to ? l.from : `${l.from} to ${l.to}`}</td><td>${col(l.market)}</td></tr>`).join("")}</table>`)}</div></div>`;
   map();
@@ -352,11 +356,33 @@ function chart() {
   el.onpointerdown = el.onpointermove = (e) => { const t = Math.round(t0 + (e.clientX - el.getBoundingClientRect().left - left) / (W - left - 14) * (t1 - t0)); if (t !== view.t) pickTurn(t); };
 }
 
-function record() {   // remember the fastest billion
+// ---------- stats: every finished game on this device ----------
+const HOW = { billion: "Made a billion", broke: "Went broke", retired: "Retired" };
+function statsScreen() {
+  const all = games(), n = all.length, wins = all.filter((x) => x.how === "billion"), funds = all.filter((x) => x.fund), top = (list, f) => list.reduce((a, b) => (a && f(a) >= f(b) ? a : b), null);
+  const picks = all.reduce((a, x) => a + x.picks, 0), right = all.reduce((a, x) => a + x.right, 0), fast = best(), rich = top(all, (x) => x.worth), beat = funds.filter((x) => x.fund[0] >= x.fund[1]).length;
+  const good = top(all.map((x) => x.best).filter(Boolean), (c) => c.dollars), bad = top(all.map((x) => x.worst).filter(Boolean), (c) => -c.dollars), P = (a, b) => b ? Math.round(a / b * 100) + "%" : "None yet";
+  const box = (t, v, s = "") => `<div><small>${t}</small><b>${v}</b><small>${s}</small></div>`;
+  const jobs = Object.keys(E.JOBS).map((k) => [k, all.filter((x) => x.job === k)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length);
+  const call = (c, t) => c ? `<tr><td>${t}: <b>${c.name}</b></td><td class="${tone(c.dollars)}"><b>${plus$(c.dollars)}</b></td></tr>` : "";
+  app.innerHTML = `<div class="band sea" style="padding-bottom:24px"><div class="in"><h1>Your stats</h1><p style="margin:0">${n ? `${n} finished ${n === 1 ? "game" : "games"}, saved in this browser on this device.` : "Finish a game and your stats will show up here."}</p></div></div>
+  <div class="band"><div class="in">${n ? `<div class="eco stats num">${box("Billions made", wins.length, `${P(wins.length, n)} of games`)}${box("Fastest billion", fast ? "Age " + fast : "None yet")}${box("Most money", short$(rich.worth), E.JOBS[rich.job].name)}
+  ${box("Picks that beat the market", P(right, picks), picks ? `${right} of ${picks}` : "")}${box("Funds that beat the index", P(beat, funds.length), funds.length ? `${beat} of ${funds.length}` : "")}${box("Went broke", all.filter((x) => x.how === "broke").length, "")}</div>
+  <section><h2>Best and worst calls ever</h2><table>${call(good, "Best")}${call(bad, "Worst")}</table></section>
+  <section><h2>By career</h2><table><tr><th>Career</th><th>Games</th><th>Billions</th><th>Most money</th></tr>${jobs.map(([k, l]) => `<tr><td>${E.JOBS[k].name}</td><td>${l.length}</td><td>${l.filter((x) => x.how === "billion").length}</td><td>${short$(top(l, (x) => x.worth).worth)}</td></tr>`).join("")}</table></section>
+  <section><h2>Past games</h2><table class="games"><tr><th>Game</th><th>Ended</th><th>Money</th></tr>${[...all].reverse().slice(0, 30).map((x) => `<tr><td><b>${HOW[x.how] || "Finished"}</b><br><span class="soft">${E.JOBS[x.job].name}${x.date ? `, ${new Date(x.date).toLocaleDateString()}` : ""}</span></td><td>Age ${x.age}</td><td>${short$(x.worth)}</td></tr>`).join("")}</table></section>` : ""}</div></div>
+  <div class="bar"><div class="in"><div class="acts"><button class="go" data-act="closestats">${g ? "Back to your results" : "Back"}</button></div></div></div>`;
+}
+
+function record() {   // keep every finished game once, and the fastest billion
+  if (g?.over) try {
+    const all = games(), one = E.summary(g);
+    if (!all.some((x) => x.id === one.id)) localStorage.setItem(STATS, JSON.stringify([...all, { ...one, date: Date.now() }].slice(-300)));
+  } catch {}
   if (g?.over !== "billion") return;
   const b = best(); if (!b || E.age(g) < b) try { localStorage.setItem(BEST, E.age(g)); } catch {}
 }
-function draw() { save(); record(); !g ? start() : view ? historyScreen() : g.over ? end() : pickFees ? setup() : g.fund ? playFund() : play(); }
+function draw() { save(); record(); statsOpen ? statsScreen() : !g ? start() : view ? historyScreen() : g.over ? end() : pickFees ? setup() : g.fund ? playFund() : play(); }
 function act(fn) { const before = JSON.stringify(g); if (fn()) undo.push(before); draw(); }
 
 app.addEventListener("click", (e) => {
@@ -364,6 +390,8 @@ app.addEventListener("click", (e) => {
   const d = b.dataset;
   if (d.chart) { seeHistory(d.chart); draw(); scrollTo(0, 0); }
   else if (d.turn) { const inList = b.classList.contains("move"), way = b.getAttribute("aria-label"); pickTurn(+d.turn); if (inList) document.getElementById("chart").scrollIntoView({ block: "start" }); else app.querySelector(`[aria-label="${way}"]`)?.focus(); }
+  else if (d.act === "stats") { statsOpen = true; draw(); scrollTo(0, 0); }
+  else if (d.act === "closestats") { statsOpen = false; draw(); scrollTo(0, 0); }
   else if (d.act === "back") { view = null; draw(); scrollTo(0, cameFrom); }
   else if (d.job) { g = E.newGame(Math.floor(Math.random() * 2 ** 31), d.job); undo = []; draw(); scrollTo(0, 0); }
   else if (d.buy) act(() => E.buyStock(g, +d.buy, +d.amt));

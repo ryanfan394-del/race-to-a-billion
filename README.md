@@ -8,6 +8,10 @@ A turn-based investing game. Go from your first paycheck to opening your own hed
 
 Each turn, `actions` in `engine.js` compares your holdings with a picture taken when the turn began, so the log keeps your real moves and ignores anything you undid. The History button charts your wealth or any stock with those moves marked.
 
+## Saving
+
+The game in progress, your fastest billion and the stats from every finished game are kept in the browser's localStorage, so they stay on one device. `summary` in `engine.js` boils each finished game down for the stats page.
+
 ## How a stock's return is decided
 
 return = economy + clues + luck (see `moveStocks` in `engine.js`)
