@@ -135,6 +135,8 @@ const Engine = (() => {
   const rateLift = (rate) => clamp(1.25 - 0.045 * rate, 0.6, 1.2);
   const fairPe = (g, c) => (7 + 1.35 * longRun(c)) * rateLift(rateNow(g));       // what it would be worth on a normal year's profits
   const interestLoad = (g, c) => c.debt * (rateNow(g) + 2) / 100;               // share of profits that goes to lenders
+  // Sales over the last year: the company's own growth plus inflation, a little uneven. The same answer every time you look.
+  const salesGrowth = (g, c) => { let h = g.turn + 7; for (const x of c.name) h = (Math.imul(h, 31) + x.charCodeAt(0)) | 0; return Math.round(c.growth * 0.9 + ((1 + period(g, g.turn - 1).inflation) ** 2 - 1) * 60 + ((h >>> 0) % 1000 / 1000 - 0.5) * 3); };
   const cover = (g, c) => (interestLoad(g, c) > 0.02 ? Math.exp(normal(g, c)) / interestLoad(g, c) : 50);
   function makeCompany(g, ind, taken) {
     const I = INDUSTRIES[ind], free = COMPANIES[ind].filter(([n]) => !taken.has(n)), unseen = free.filter(([n]) => !g.avoid.includes(n)), [name, does] = pick(g, unseen.length ? unseen : free);
@@ -697,7 +699,7 @@ const Engine = (() => {
   return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, endTurn, keepGoing, openFund, canOpen, retire,
     choices, setFocus, setCover, coverage, forecast, rumors, shopProfit, shopCost, shopWorth, openShop, sellShops, fixHome, fixCost, RENTS, setRent, borrow, cashOut, cutRate, cutCost, canCut, downPay, hire, payroll, teamCost,
     trade, setWeight, weight, clearAll, evenOut, investCash, followCalls, setAuto, investable, limit, isWide, bets, fundSize, raiseQuote, moveMoney,
-    buyHome, listHome, homeCost, homeBlock, homeIncome, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, normal, cover, levelOf, longRun, byName, period, phaseOf, bondReturn,
+    buyHome, listHome, homeCost, homeBlock, homeIncome, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, normal, cover, salesGrowth, levelOf, longRun, byName, period, phaseOf, bondReturn,
     rateNow, mortgageRate, borrowRate, savingsRate, shuffleHistory, summary, actions, yearsLived, age, money };
 })();
 if (typeof module !== "undefined") module.exports = Engine;
