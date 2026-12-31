@@ -1,193 +1,53 @@
-// Run with: node --test
-const test = require("node:test"), assert = require("node:assert");
-const E = require("../engine.js");
-const near = (a, b, d = 0.01) => assert.ok(Math.abs(a - b) <= d, `${a} should be about ${b}`);
-const seeds = Array.from({ length: 200 }, (_, i) => i * 7919 + 1);
-
-test("the same seed and choices give the same game", () => {
-  const run = () => { const g = E.newGame(42, "bank"); for (let t = 0; t < 10; t++) { E.buyStock(g, t % 6, 3000); E.endTurn(g); } return g; };
-  assert.deepStrictEqual(run(), run());
-});
-test("history: no stretch repeats within ten years, and rates rarely jump between stretches", () => {
-  let big = 0, joins = 0;
-  for (const s of seeds) {
-    const o = E.newGame(s, "bank").order;
-    for (let t = 1; t < o.length; t++) {
-      assert.ok(!o.slice(Math.max(0, t - 14), t).includes(o[t]));
-      if (o[t] !== o[t - 1] + 1) { joins++; if (Math.abs(E.HIST[o[t]][4] - E.HIST[o[t - 1]][4]) > 2) big++; }
-    }
-  }
-  assert.ok(big / joins < 0.05, `${big} of ${joins} joins jump more than 2 points`);
-});
-test("known history is right: the second half of 2008 fell about 30%", () => {
-  near(E.HIST.find((r) => r[0] === 2008 && r[1] === 2)[2], -0.30, 0.005);
-});
-test("buying and selling stock doesn't create or destroy money", () => {
-  const g = E.newGame(5, "bank"), w = E.netWorth(g);
-  E.buyStock(g, 0, 4000); near(g.cash, 6000); near(E.netWorth(g), w);
-  E.sellStock(g, 0, 1000); near(g.cash, 7000);
-  E.sellStock(g, 0, 1e9); near(g.cash, w); assert.equal(E.stockValue(g), 0);
-});
-test("you can't spend money you don't have", () => {
-  const g = E.newGame(5, "bank");
-  E.buyStock(g, 0, 1e9); near(g.cash, 0);
-  assert.equal(E.buyStock(g, 1, 100), false);
-  assert.equal(E.buyHome(g, g.listings[0].id), false);
-});
-test("buying a home: 25% down plus 3% fees, and the loan covers the rest", () => {
-  const g = E.newGame(5, "bank"); g.cash = 100000;
-  const l = g.listings[0]; assert.ok(E.buyHome(g, l.id));
-  near(g.cash, 100000 - l.ask * 0.28); near(g.homes[0].loan, l.ask * 0.75);
-  near(E.netWorth(g), 100000 + l.value - l.ask * 1.03);
-});
-test("a turn with only cash: pay in, costs out, interest added", () => {
-  const g = E.newGame(9, "analyst"), cash = g.cash;
-  E.endTurn(g);
-  near(g.cash, cash + g.recap.pay - g.recap.costs + g.recap.interest);
-});
-test("economy + clues + luck always add up to the stock's return", () => {
-  for (const s of seeds) { const g = E.newGame(s, "bank"); E.buyStock(g, s % 6, 5000); E.endTurn(g);
-    for (const x of g.recap.stocks) near(x.economy + x.clues + x.luck, x.total, 1e-9); }
-});
-test("the net worth change is fully explained by the recap", () => {
-  for (const s of seeds) {
-    const g = E.newGame(s, "bank"); g.cash = 60000;
-    E.buyStock(g, 1, 9000); E.buyHome(g, g.listings[0].id);
-    const v = g.homes[0]?.value || 0;
-    E.endTurn(g); const r = g.recap;
-    const parts = r.pay - r.costs + r.interest + r.stocks.reduce((a, x) => a + x.value * x.total, 0)
-      + r.homes.reduce((a, h) => a + h.income - h.repair + v * h.change, 0);
-    near(r.after - r.before, parts);
-  }
-});
-test("selling a home takes until the end of the turn and costs 6%", () => {
-  const g = E.newGame(5, "bank"); g.cash = 100000; E.buyHome(g, g.listings[0].id); E.listHome(g, g.homes[0].id);
-  assert.equal(g.homes.length, 1); E.endTurn(g); assert.equal(g.homes.length, 0);
-});
-test("cash alone never opens a fund: you need a stock record", () => {
-  const g = E.newGame(3, "bank"); while (!g.over) E.endTurn(g);
-  assert.ok(E.netWorth(g) > 100000); assert.equal(g.over, "retired"); assert.equal(g.fund, null);
-});
-test("money, prices and values stay real numbers in full random games", () => {
-  for (const s of seeds) { const g = E.newGame(s, ["bank", "analyst", "sales"][s % 3]);
-    while (!g.over) { E.buyStock(g, g.turn % 6, 5000); if (g.listings[0]) E.buyHome(g, g.listings[0].id); E.endTurn(g);
-      assert.ok(Number.isFinite(E.netWorth(g))); assert.ok(g.companies.every((c) => c.price > 0 && c.earn > 0)); } }
-});
-test("running out of money ends the game", () => {
-  const g = E.newGame(3, "bank"); g.cash = -30000; E.endTurn(g); assert.equal(g.over, "broke");
-});
-
-// ---------- different stocks ----------
-test("each game starts with a different mix of companies, and never shows one twice", () => {
-  const mixes = new Set();
-  for (const s of seeds) { const g = E.newGame(s, "bank"); mixes.add(g.companies.map((c) => c.name).sort().join());
-    while (!g.over) { assert.equal(new Set(g.companies.map((c) => c.name)).size, 6); E.endTurn(g); } }
-  assert.ok(mixes.size > 190, `${mixes.size} different mixes`);
-});
-test("a stock you own never disappears from the list", () => {
-  for (const s of seeds) { const g = E.newGame(s, "bank"), name = g.companies[2].name; E.buyStock(g, 2, 3000);
-    for (let t = 0; t < 15 && g.shares[2]; t++) { assert.equal(g.companies[2].name, name); E.endTurn(g); } }
-});
-test("inflation helps gold and hurts shoppers", () => {
-  const hot = { inflation: 0.06, rateChange: 0, homes: { 5: 0, 6: 0, 7: 0 } };
-  assert.ok(E.DRIVERS.gold.f(hot) > 0.1); assert.ok(E.DRIVERS.shoppers.f(hot) < 0);
-});
-
-// ---------- the fund ----------
-const ready = (s = 7, job = "bank") => { const g = E.newGame(s, job); g.cash = 120000; g.contacts = 9; g.record = { turns: 5, you: 1.2, market: 1.1 }; return g; };
-test("opening moves your money without creating any", () => {
-  const g = ready(); E.buyStock(g, 0, 50000); const w = E.netWorth(g);
-  assert.ok(E.openFund(g, 0.02, 0.2, 0.5)); near(E.netWorth(g), w); near(g.fund.mine, 60000); near(g.cash, 60000);
-});
-test("lower fees raise more money", () => {
-  const g = ready(); assert.ok(E.raiseQuote(g, 0.01, 0.1, 0.5) > E.raiseQuote(g, 0.02, 0.2, 0.5)); assert.ok(E.raiseQuote(g, 0.02, 0.2, 0.5) > E.raiseQuote(g, 0.03, 0.3, 0.5));
-});
-test("bets stay inside the limits: 40% in one stock, 200% in total", () => {
-  const g = ready(); E.openFund(g);
-  assert.equal(E.setBet(g, 0, 0.5), false);
-  for (let i = 0; i < 5; i++) assert.ok(E.setBet(g, i, i % 2 ? -0.4 : 0.4));
-  assert.equal(E.setBet(g, 5, 0.1), false); near(E.bets(g).total, 2);
-});
-test("an idle fund earns savings interest and pays the yearly fee, but no profit fee while it's behind its best level", () => {
-  const g = ready(); E.openFund(g, 0.03, 0.2, 0.5); const save = E.savingsRate(g) / 200; E.endTurn(g);
-  near(g.recap.fund.gross, save, 1e-9);
-  if (save < 0.015) assert.equal(g.recap.fund.feeProfit, 0);
-});
-test("fund: investors' change = their return + money in or out, and your wealth change is fully explained", () => {
-  for (const s of seeds) { const g = ready(s, ["bank", "analyst", "sales"][s % 3]); E.openFund(g); E.setBet(g, 0, 0.4); E.setBet(g, 1, 0.4); E.setBet(g, 2, -0.3);
-    for (let t = 0; t < 8 && !g.over; t++) { const o = g.fund.outside; E.endTurn(g); const r = g.recap, f = r.fund;
-      near(g.fund.outside, o * (1 + f.net) + f.flow, 1); near(r.after - r.before, r.pay + r.interest - r.costs + f.pay + f.own, 0.05); } }
-});
-test("no profit fee until old losses are won back", () => {
-  let checked = 0;
-  for (const s of seeds) { const g = ready(s); E.openFund(g); E.setBet(g, 0, 0.4); E.setBet(g, 1, 0.4);
-    while (!g.over) { const high = g.fund.high; E.endTurn(g); if (g.fund.nav < high) { checked++; assert.equal(g.recap.fund.feeProfit, 0); } } }
-  assert.ok(checked > 100);
-});
-test("investors leave after a bad year and join after a good one", () => {
-  let good = 0, bad = 0, gn = 0, bn = 0;
-  for (const s of seeds) { const g = ready(s); E.openFund(g); E.setBet(g, 0, 0.4); E.setBet(g, 1, 0.4); const o = g.fund.outside; E.endTurn(g); const f = g.recap.fund;
-    if (f.ahead > 0.1) { good += f.flow / o; gn++; } if (f.ahead < -0.1) { bad += f.flow / o; bn++; } }
-  assert.ok(good / gn > 0.1, `good ${good / gn}`); assert.ok(bad / bn < -0.1, `bad ${bad / bn}`);
-});
-test("wild funds never produce broken numbers", () => {
-  for (const s of seeds) { const g = ready(s); E.openFund(g, 0.03, 0.3, 0.75);
-    while (!g.over) { for (let i = 0; i < 5; i++) E.setBet(g, i, (s + i + g.turn) % 3 ? 0.4 : -0.4); if (g.listings[0]) E.buyHome(g, g.listings[0].id); E.endTurn(g);
-      for (const x of [E.netWorth(g), g.fund.outside, g.fund.mine, g.fund.nav]) assert.ok(Number.isFinite(x)); assert.ok(g.fund.outside >= 0 && g.fund.mine >= 0); } }
-});
-
-// ---------- careers and the race ----------
-test("banker borrows cheaper, teacher keeps a pension, agent skips the buying fee and sees every listing", () => {
-  const b = ready(3, "bank"), a = ready(3, "analyst"), t = ready(3, "teacher"), r = ready(3, "agent");
-  near(E.borrowRate(a) - E.borrowRate(b), 1.5); assert.equal(r.listings.length, 3); near(E.homeCost(r.listings[0]), r.listings[0].ask * 0.25);
-  E.openFund(t); E.endTurn(t); assert.ok(t.recap.pay > 12000); E.openFund(a); E.endTurn(a); assert.equal(a.recap.pay, 0);
-});
-test("doctor's pay jumps after six turns", () => {
-  const g = E.newGame(4, "doctor"); for (let t = 0; t < 7; t++) E.endTurn(g); assert.ok(g.recap.pay > 45000);
-});
-test("growing the shop costs cash, raises pay, and only works for shop owners", () => {
-  const g = E.newGame(4, "owner"), w = E.netWorth(g), p = g.pay; assert.ok(E.growShop(g)); near(E.netWorth(g), w - 1000); near(g.pay, p + 600);
-  assert.equal(E.growShop(E.newGame(4, "bank")), false);
-});
-test("the economist's forecast is right about three times in four", () => {
-  let hit = 0, n = 0;
-  for (const s of seeds) { const g = E.newGame(s, "economist"); for (let t = 0; t < 40; t++) { const now = E.period(g, g.turn).rateChange, truth = now > 0.15 ? "rising" : now < -0.15 ? "falling" : "steady"; hit += g.forecast.rates === truth; n++; E.endTurn(g); if (g.over) break; } }
-  assert.ok(Math.abs(hit / n - 0.75) < 0.03, `${hit / n}`);
-});
-test("crossing $1 billion wins the race", () => {
-  const g = ready(); E.openFund(g); g.cash = 1.2e9; E.endTurn(g); assert.equal(g.over, "billion");
-});
-test("the review lists every stock on your list, owned or not", () => {
-  const g = E.newGame(4, "bank"); E.buyStock(g, 1, 2000); const names = g.companies.map((c) => c.name); E.endTurn(g);
-  assert.deepEqual(g.recap.moves.map((m) => m.name), names); assert.equal(g.recap.moves.filter((m) => m.value > 0).length, 1);
-});
-test("your gain on a stock is tracked from what you paid, through partial sells", () => {
-  const g = E.newGame(4, "bank"); E.buyStock(g, 1, 4000); E.endTurn(g); const own = g.shares[1] * g.companies[1].price; near(own - g.paid[1], 4000 * g.recap.moves[1].total, 0.01);
-  E.sellStock(g, 1, own / 2); near(g.paid[1], 2000); E.sellStock(g, 1, 1e12); assert.equal(g.paid[1], undefined);
-});
-
-// ---------- history ----------
-test("history records your net moves each turn, and undoing leaves nothing", () => {
-  const g = E.newGame(4, "bank"), n = g.companies.map((c) => c.name);
-  E.buyStock(g, 0, 1000); E.buyStock(g, 0, 2000); E.buyStock(g, 1, 500); E.sellStock(g, 1, 1e9); E.endTurn(g);
-  assert.deepEqual(g.log[0].did, [{ k: "buy", n: n[0], d: 3000, all: false }]); assert.equal(g.log[0].held[0][0], n[0]); near(g.log[0].d, g.path[1] - g.path[0], 1);
-  assert.deepEqual(E.actions(g), []); E.sellStock(g, 0, 1e9); assert.equal(E.actions(g)[0].k, "sell"); assert.equal(E.actions(g)[0].all, true);
-});
-test("history records opening the fund and every change of bet", () => {
-  const g = ready(); E.openFund(g, 0.02, 0.2, 0.5); E.setBet(g, 0, 0.4); E.setBet(g, 1, -0.2); E.endTurn(g);
-  assert.deepEqual(g.log[0].did.map((a) => a.k), ["open", "bet", "bet"]); assert.deepEqual(E.actions(g), []);
-  E.setBet(g, 0, 0.1); assert.deepEqual(E.actions(g).map((a) => [a.from, a.to]), [[0.4, 0.1]]);
-});
-test("saved prices match the returns the game showed", () => {
-  const g = E.newGame(11, "bank"), at = {};
-  for (let t = 0; t < 40; t++) { E.endTurn(g); for (const m of g.recap.moves) { const p = g.prices[m.name], end = p.findLast((x) => x[0] === g.turn && !x[2]), i = p.indexOf(end); near(end[1] / p[i - 1][1] - 1, m.total, 1e-9); assert.equal(p[i - 1][0], g.turn - 1); } }
-});
-test("a full game with its history stays small enough to save", () => {
-  const g = ready(5); E.openFund(g); while (!g.over) { for (let i = 0; i < 5; i++) E.setBet(g, i, (i + g.turn) % 2 ? 0.4 : -0.3); E.endTurn(g); } assert.ok(JSON.stringify(g).length < 200000, `${JSON.stringify(g).length}`);
-});
-
-test("the stats summary counts picks that beat the market, and bets against that lagged it", () => {
-  const g = ready(); E.openFund(g); g.over = "retired";
-  g.log = [{ t: 0, did: [], market: 0.05, held: [["A", 0.4, 0.1], ["B", 0.2, 0.01], ["C", -0.2, -0.1], ["D", -0.2, 0.2]], events: [] }];
-  const s = E.summary(g); assert.equal(s.picks, 4); assert.equal(s.right, 2); assert.equal(s.how, "retired"); assert.equal(s.opened, 22); assert.ok(JSON.stringify(s).length < 600);
-});
+// The rules, checked.  Run with: node --test tests.js
+const test = require("node:test"), ok = require("node:assert"), E = require("../engine.js"), Race = require("../race.js"), JOBS = Object.keys(E.JOBS);
+const near = (a, b, gap = 0.01) => ok.ok(Math.abs(a - b) <= gap, `${a} is not close to ${b}`);
+const player = (seed) => { let x = seed; return () => ((x = (Math.imul(x, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff); };
+const run = (seed, job, until) => { const g = E.newGame(seed, job), r = player(seed); while (!g.over && !until(g)) Race.step(g, r); return g; };
+const wild = (g, r) => {   // presses every button at random
+  const n = [...g.companies.map((c) => c.name), E.INDEX, E.BONDS][Math.floor(r() * 18)], pick = (l) => l[Math.floor(r() * l.length)];
+  for (let i = 0; i < 6; i++) pick([() => E.setWeight(g, n, r() * 3 - 1.5), () => E.clearAll(g), () => E.evenOut(g), () => E.investCash(g), () => E.followCalls(g), () => g.listings[0] && E.buyHome(g, pick(g.listings).id), () => g.listings[0] && E.buyHome(g, g.listings.at(-1).id), () => g.homes[0] && E.listHome(g, pick(g.homes).id), () => g.homes[0] && E.fixHome(g, pick(g.homes).id),
+    () => E.openShop(g), () => E.sellShops(g), () => g.homes[0] && E.setRent(g, pick(g.homes).id, pick(["low", "fair", "high"])), () => g.homes[0] && E.borrow(g, pick(g.homes).id), () => g.homes[0] && E.cutRate(g, pick(g.homes).id), () => E.setCover(g, pick(Object.keys(g.sectors))), () => E.choices(g)[0] && E.setFocus(g, pick(E.choices(g))[0]), () => g.fund && E.hire(g, pick(Object.keys(E.TEAM)), r() < 0.6 ? 1 : -1), () => g.fund && E.moveMoney(g, (r() - 0.5) * 1e7), () => E.canOpen(g) && E.openFund(g, 0.02, 0.2, 0.5)])();
+};
+test("the same seed and choices give the same game", () => { ok.deepStrictEqual(run(5, "bank", (g) => g.turn > 20), run(5, "bank", (g) => g.turn > 20)); });
+test("a saved game carries on exactly like one that was never closed", () => { const a = run(9, "analyst", (g) => g.turn > 12), b = JSON.parse(JSON.stringify(a)); E.endTurn(a); E.endTurn(b); ok.strictEqual(JSON.stringify(a), JSON.stringify(b)); });
+test("the layers always add up to the whole move", () => { const g = E.newGame(3, "doctor"); for (let i = 0; i < 40; i++) { for (const d of Object.values(g.next.stocks)) near(Object.values(d.parts).reduce((a, b) => a + b), d.total, 1e-9); g.cash = 1e6; E.endTurn(g); } });
+test("prices on the chart match the returns you were told", () => { const g = E.newGame(4, "agent"); for (let i = 0; i < 30; i++) { g.cash = 1e6; const before = Object.fromEntries(g.companies.map((c) => [c.name, c.price])); E.endTurn(g); for (const m of g.recap.moves) { const c = E.byName(g, m.name); if (c && !c.fresh) near(c.price / before[m.name] - 1, m.total, 0.001); } } });
+test("apart from luck, the average stock matches the market", () => { let gap = 0, n = 0; for (let s = 1; s < 60; s++) { const g = E.newGame(s, "sales"); const m = E.period(g, 0).market; for (const d of Object.values(g.next.stocks)) { gap += d.total - d.parts.luck - m; n++; } } near(gap / n, 0, 0.01); });
+test("a recession is followed by a recovery, and never starts the game", () => { let odd = 0, all = 0; for (let s = 1; s < 80; s++) { const g = E.newGame(s, "bank"); ok.ok([0, 1, 2].every((t) => E.period(g, t).phase !== 0)); for (let t = 1; t < 96; t++) { all++; const a = E.period(g, t - 1).phase, b = E.period(g, t).phase; if (a === 0 && b > 1) odd++; } } ok.ok(odd / all < 0.02, `${odd} of ${all}`); });
+test("interest rates rarely jump between stretches", () => { let jumps = 0, n = 0; for (let s = 1; s < 80; s++) { const g = E.newGame(s, "bank"); for (let t = 1; t < 96; t++) { n++; if (Math.abs(E.period(g, t).rate - E.period(g, t - 1).rate) > 3) jumps++; } } ok.ok(jumps / n < 0.02); });
+test("known history is right: the second half of 2008 fell about 30%", () => { near(E.HIST.find((h) => h[0] === 2008 && h[1] === 2)[2], -0.3, 0.02); });
+test("bonds gain when rates fall", () => { ok.ok(E.bondReturn({ rate: 6, rateChange: -1 }) > 0.06); ok.ok(E.bondReturn({ rate: 3, rateChange: 1 }) < 0); });
+test("no single clue is right much more than half the time", () => {
+  const hit = {}, put = (k, says, beat) => { if (!says) return; (hit[k] = hit[k] || [0, 0])[1]++; if ((says > 0) === beat) hit[k][0]++; };
+  for (let s = 1; s <= 60; s++) { const g = E.newGame(s * 97, "teacher"); for (let t = 0; t < 40; t++) { const m = E.period(g, g.turn).market, mid = [...g.companies].map(E.pe).sort((a, b) => a - b)[8]; for (const c of g.companies) { const beat = g.next.stocks[c.name].total > m; put("P/E", E.pe(c) < mid ? 1 : -1, beat); put("insiders", { Buying: 1, Selling: -1 }[c.insiders], beat); put("report", c.beat, beat); put("supply", { Short: 1, "Too much coming": -1 }[g.sectors[c.ind].supply], beat); } g.cash = 1e6; E.endTurn(g); } }
+  for (const [k, [a, b]] of Object.entries(hit)) { const p = a / b; ok.ok(p > 0.5 && p < 0.58, `${k} ${p.toFixed(3)}`); } });
+test("calls are right about as often as the game says", () => { const say = { analyst: [0.66, 0.74], owner: [0.64, 0.72] }; for (const [job, [lo, hi]] of Object.entries(say)) { let a = 0, b = 0; for (let s = 1; s <= 80; s++) { const g = E.newGame(s * 31, job); for (let t = 0; t < 30; t++) { g.cash = 1e6; E.endTurn(g); } a += g.callLog[0]; b += g.callLog[1]; } ok.ok(a / b > lo && a / b < hi, `${job} ${(a / b).toFixed(3)}`); } });
+test("the economist is right about 9 in 10 when she studies it, and 6 in 10 when she doesn't", () => { let s1 = 0, r1 = 0, n = 0; for (let s = 1; s <= 80; s++) { const g = E.newGame(s * 13, "economist"); for (let t = 0; t < 30; t++) { const f = E.forecast(g); n++; if (f.economy.say === g.forecast.economy.truth) s1++; if (f.rates.say === g.forecast.rates.truth) r1++; g.cash = 1e6; E.endTurn(g); } } near(s1 / n, 0.92, 0.03); near(r1 / n, 0.62, 0.04); });
+test("about half of the banker's rumors come true", () => { let a = 0, b = 0; for (let s = 1; s <= 200; s++) { const g = E.newGame(s * 17, "bank"); E.setFocus(g, "listen"); for (let t = 0; t < 40; t++) { for (const n of E.rumors(g)) { b++; if (g.next.stocks[n].event === "bought") a++; } g.cash = 1e6; E.endTurn(g); } } ok.ok(a / b > 0.3 && a / b < 0.6, (a / b).toFixed(3)); });
+test("changing your mind back and forth changes nothing", () => { const g = E.newGame(8, "agent"), was = JSON.stringify([g.listings, g.calls]); E.setFocus(g, "scout"); ok.notStrictEqual(JSON.stringify([g.listings, g.calls]), was); E.setFocus(g, "show"); ok.strictEqual(JSON.stringify([g.listings, g.calls]), was); const h = E.newGame(8, "analyst"), first = JSON.stringify(h.calls), old = [...h.covered], other = Object.keys(h.sectors).find((k) => !old.includes(k)); E.setCover(h, other); for (const k of old) E.setCover(h, k); ok.strictEqual(JSON.stringify(h.calls), first); });
+test("buying and selling never creates or destroys money", () => { const g = run(11, "sales", (x) => x.turn > 6), r = player(2), total = E.netWorth(g); for (let i = 0; i < 200; i++) { const n = [...g.companies.map((c) => c.name), E.INDEX][Math.floor(r() * 17)]; [() => E.setWeight(g, n, r()), () => E.evenOut(g), () => E.clearAll(g), () => E.investCash(g), () => E.followCalls(g)][Math.floor(r() * 5)](); near(E.netWorth(g), total); ok.ok(g.cash > -0.01); } });
+test("a slider sets the share you asked for", () => { const g = E.newGame(2, "teacher"), n = g.companies[0].name; E.setWeight(g, n, 0.4); near(E.weight(g, n), 0.4, 0.001); near(g.hold[n], 4000); E.setWeight(g, n, 0); ok.ok(!(n in g.hold)); near(g.cash, 10000); });
+test("your wealth change is fully explained: pay, costs, interest and gains", () => { const g = E.newGame(21, "teacher"); E.setWeight(g, g.companies[3].name, 0.5); E.setWeight(g, E.BONDS, 0.3); E.endTurn(g); const r = g.recap, gain = r.moves.reduce((x, m) => x + m.value * m.total, 0); near(r.after - r.before, r.pay - r.costs + r.interest + gain, 3); });
+const fund = (job = "bank", s = 40) => { for (; ; s++) { const g = run(s, job, (x) => x.fund && x.turn > x.fund.opened + 2); if (g.fund && !g.over) return g; } };
+test("bets stay inside the limits: 40% in one stock, 200% in total", () => { const g = fund(), r = player(5); for (let i = 0; i < 400; i++) { E.setWeight(g, [...g.companies.map((c) => c.name), E.INDEX, E.BONDS][Math.floor(r() * 18)], r() * 4 - 2); ok.ok(E.bets(g).total <= 2.0001); for (const [n, w] of Object.entries(g.fund.bets)) ok.ok(Math.abs(w) <= E.limit(n) + 1e-9); } });
+test("fund: the change in your wealth is your pay, your own gains and your costs", () => { const g = fund("analyst"); g.homes = []; E.endTurn(g); const r = g.recap; near(r.after - r.before, r.fund.pay + r.fund.own + r.pay + r.interest - r.costs, 3); });
+test("no profit fee until old losses are won back", () => { const g = fund("analyst"); g.fund.high = g.fund.nav * 5; E.endTurn(g); near(g.recap.fund.feeProfit, 0); });
+test("staff cost what the page says, and are paid from fees", () => { const g = fund("analyst"), a = JSON.parse(JSON.stringify(g)); E.hire(a, "traders", 1); const cost = E.payroll(a) - E.payroll(g); E.endTurn(g); E.endTurn(a); near(a.recap.fund.office - g.recap.fund.office, cost, 1); });
+test("when the last investors leave, you get your old job back", () => { const g = fund("analyst"); g.fund.outside = 0; E.endTurn(g); ok.ok(g.recap.pay > 20000); });
+test("four students make one free researcher", () => { const g = fund("teacher"); g.students = 0; const k = E.coverage(g); g.students = 4; ok.strictEqual(E.coverage(g), k + 1); g.students = 40; ok.strictEqual(E.coverage(g), k + 3); });
+test("the doctor's pay jumps after training, and only then can she choose", () => { const g = E.newGame(6, "doctor"); ok.strictEqual(E.choices(g).length, 0); for (let i = 0; i < 5; i++) E.endTurn(g); const low = g.pay; E.endTurn(g); ok.ok(g.pay > low * 1.6); ok.strictEqual(E.choices(g).length, 3); });
+test("low prices win customers and high prices lose them", () => { const go = (f) => { const g = E.newGame(7, "owner"); E.setFocus(g, f); for (let i = 0; i < 6; i++) { g.cash = 1e5; E.endTurn(g); } return g.shop.customers; }; ok.ok(go("low") > 1.15 && go("high") < 0.85); });
+const house = (over = {}) => ({ id: 1, place: 0, shape: "Rough", value: 100000, loan: 40000, rate: 9, rent: 4500, selling: false, ...over });
+test("fixing up a home never loses money, and agents gain the most", () => { const gain = (job) => { const g = E.newGame(5, job); g.homes.push(house()); g.cash = 50000; const was = E.netWorth(g); ok.ok(E.fixHome(g, 1)); return E.netWorth(g) - was; }; ok.ok(gain("bank") > 0 && gain("agent") > gain("bank") * 3); });
+test("borrowing against a home gives cash, costs only the fee, and can't be repeated", () => { const g = E.newGame(5, "bank"); g.homes.push(house()); const was = E.netWorth(g), cash = g.cash, more = E.cashOut(g, g.homes[0]); ok.ok(E.borrow(g, 1)); near(g.cash - cash, more); near(E.netWorth(g), was - g.homes[0].loan * 0.02, 1); ok.ok(g.homes[0].loan <= 75001); ok.ok(!E.borrow(g, 1)); });
+test("a lower rate is only offered when it's really lower", () => { const g = E.newGame(5, "bank"), now = E.mortgageRate(g); g.homes.push(house({ rate: now + 2 })); ok.ok(E.cutRate(g, 1)); near(g.homes[0].rate, now); ok.ok(!E.cutRate(g, 1)); });
+test("high rent earns more when full and sits empty more often", () => { const h = house(); ok.ok(E.homeIncome({ ...h, level: "high" }) > E.homeIncome(h) && E.homeIncome(h) > E.homeIncome({ ...h, level: "low" })); const empty = (level) => { let n = 0; for (let s = 1; s < 60; s++) { const g = E.newGame(s, "teacher"); g.homes.push(house({ level })); for (let i = 0; i < 6; i++) { g.cash = 1e5; E.endTurn(g); n += g.log.at(-1).events.some((e) => e.includes("sat empty")); } } return n; }; ok.ok(empty("high") > 2 * empty("fair") && empty("fair") > 2 * empty("low")); });
+test("bigger buildings open up with wealth, and only need their own down payment", () => { const has = (cash) => { const g = E.newGame(8, "teacher"); g.cash = cash; E.endTurn(g); return g.listings.filter((l) => E.PLACES[l.place].big); }; ok.strictEqual(has(20000).length, 0); const g = E.newGame(8, "teacher"); g.cash = 2e6; E.endTurn(g); g.cash = 5e7; const l = g.listings.find((x) => E.PLACES[x.place].big); ok.ok(l && E.buyHome(g, l.id)); near(g.homes[0].loan, l.ask * 0.65, 1); });
+test("property moves show up in the history", () => { const g = E.newGame(5, "agent"); g.homes.push(house()); g.then.homes = [1]; g.cash = 50000; E.fixHome(g, 1); E.borrow(g, 1); ok.deepStrictEqual(E.actions(g).map((a) => a.k), ["fix", "borrow"]); E.endTurn(g); ok.deepStrictEqual(E.actions(g), []); });
+test("nobody is laid off in the first year", () => { for (let s = 1; s < 200; s++) { const g = E.newGame(s, "bank"); E.endTurn(g); E.endTurn(g); ok.ok(!g.log.some((l) => l.events.some((e) => e.includes("laid off")))); } });
+test("a bought or bankrupt company turns back into cash and is replaced", () => { let seen = 0; for (let s = 1; s < 120 && seen < 6; s++) { const g = E.newGame(s, "sales"); for (let t = 0; t < 40; t++) { const hit = Object.entries(g.next.stocks).find(([, d]) => d.event === "bought" || d.event === "bust"); g.cash = 1e6; if (hit) E.setWeight(g, hit[0], 0.2); E.endTurn(g); if (hit) { seen++; ok.ok(!(hit[0] in g.hold)); ok.strictEqual(g.companies.length, 16); ok.ok(!E.byName(g, hit[0]) || E.byName(g, hit[0]).fresh); } } } ok.ok(seen >= 6); });
+test("history lists your net moves, and undoing leaves nothing", () => { const g = E.newGame(3, "sales"), n = g.companies[2].name; E.setWeight(g, n, 0.5); ok.strictEqual(E.actions(g)[0].k, "buy"); E.setWeight(g, n, 0); ok.deepStrictEqual(E.actions(g), []); });
+test("pressing every button at random never breaks a number", () => { for (let s = 1; s <= 80; s++) { const g = E.newGame(s * 7, JOBS[s % 8]), r = player(s); while (!g.over) { wild(g, r); E.endTurn(g); const text = JSON.stringify(g); ok.ok(!/NaN|Infinity/.test(text)); for (const v of [g.cash, E.netWorth(g), g.pay, g.costs, ...g.companies.flatMap((c) => [c.price, c.earn, E.pe(c), c.growth])]) ok.ok(Number.isFinite(v), `seed ${s}`); } } });
+test("saves stay small", () => { ok.ok(JSON.stringify(run(3, "analyst", () => false)).length < 120000); });
+test("auto-follow buys each turn's picks by itself, and stops when you turn it off", () => { const g = E.newGame(12, "analyst"); ok.ok(E.setAuto(g, true)); for (let i = 0; i < 20; i++) { E.endTurn(g); const up = g.companies.filter((c) => g.calls[c.name]?.up).map((c) => c.name).sort(); if (up.length) ok.deepStrictEqual(Object.keys(g.hold).sort(), up); near(E.netWorth(g), g.path.at(-1), 1); } E.setAuto(g, false); const held = Object.keys(g.hold); E.endTurn(g); ok.ok(Object.keys(g.hold).every((n) => held.includes(n))); });
+test("the game runs to age 70, with no gaps in history", () => { const g = E.newGame(4, "teacher"); while (!g.over) { g.cash = 1e5; E.endTurn(g); } ok.strictEqual(E.age(g), 70); ok.strictEqual(g.path.length, 97); });

@@ -2,128 +2,73 @@
 // One turn = six months. Every random number comes from the seed, so the same
 // seed and the same choices always give the same game.
 const Engine = (() => {
-  const HIST = typeof HISTORY !== "undefined" ? HISTORY : require("./history.js");
+  const node = typeof require !== "undefined" && typeof window === "undefined";
+  const HIST = node ? require("./history.js") : HISTORY;
+  const W = node ? require("./companies.js") : WORLD;
+  const { INDUSTRIES, COMPANIES } = W;
 
   const RULES = {
-    turns: 76, startAge: 22, win: 1e9, startCash: 10000, goal: 100000, costs: 26000, raise: 0.01,
+    turns: 96, startAge: 22, win: 1e9, startCash: 10000, goal: 100000, costs: 26000, raise: 0.01, warmup: 16, industries: 8,
     recordTurns: 4, recordShare: 0.20, recordGap: 0.10,
-    cardLimit: 10000, cardRate: 0.10,
+    cardLimit: 15000, cardRate: 0.10,
     down: 0.25, buyFee: 0.03, sellFee: 0.06, rushFee: 0.15, upkeep: 0.35, debtToPay: 5,
-    shock: 0.03, industry: 0.04, pull: 0.12, newsPower: 0.8, slots: 6, swap: 0.5,
     // the fund
-    maxBet: 0.4, maxTotal: 2, borrowExtra: 1.5, shortFee: 1, bigFund: 3e9,
-    officeCost: 22000, officeShare: 0.002, tax: 0.35, minFund: 500000,
+    maxBet: 0.4, maxWide: 1, maxTotal: 2, borrowExtra: 1.5, shortFee: 1, bigFund: 1.5e9,
+    officeCost: 15000, officeShare: 0.002, tax: 0.35, minFund: 1200000,
+    // how much each layer of a stock's return matters
+    cycle: 0.23, surprise: 0.026, value: 0.03, trend: 0.05, crowd: 0.045, shock: 0.012, deals: 0.010,
   };
+  const INDEX = "Whole market", BONDS = "Government bonds";   // two things you can always own
+  const isWide = (n) => n === INDEX || n === BONDS;
 
-  // Every career breaks one rule that the others have to follow.
+  // ---------- roles ----------
   // pay = every six months after tax. layoff = chance in a bad market (a sixth of that otherwise).
+  // Each role has a choice to make every six months. "pay" choices are for the job years,
+  // "fund" choices are what that background still does for you once you run a fund.
   const JOBS = {
-    bank:      { name: "Investment banker", pay: 31500, layoff: 0.20, contacts: 1, cheapLoans: true },
-    analyst:   { name: "Fund analyst",      pay: 29500, layoff: 0.12, contacts: 1, desk: true },
-    economist: { name: "Fed economist",     pay: 29500, layoff: 0.02, contacts: 1, forecast: true },
-    sales:     { name: "Sales rep",         pay: 26000, layoff: 0.03, contacts: 3, bonus: 8000, follows: "market" },
-    agent:     { name: "Real estate agent", pay: 25500, layoff: 0,    contacts: 1.5, bonus: 7000, follows: "homes", insider: true },
-    owner:     { name: "Shop owner",        pay: 29500, layoff: 0,    contacts: 1, shop: true },
-    doctor:    { name: "Doctor",            pay: 27500, layoff: 0,    contacts: 1.5, training: 6, jump: 1.75 },
-    teacher:   { name: "Teacher",           pay: 27000, layoff: 0,    contacts: 1, costs: 23500, pension: 0.5 },
+    owner: { name: "Shop owner", pay: 29000, layoff: 0, contacts: 1.5, focus: {
+      pay: [["fair", "Charge normal prices"], ["low", "Charge less to win customers"], ["high", "Charge more while you can"]],
+      fund: [["fair", "Charge normal prices"], ["low", "Charge less to win customers"], ["high", "Charge more while you can"]] } },
+    analyst: { name: "Fund analyst", pay: 29500, layoff: 0.12, contacts: 1, covers: { pay: 2, fund: 3 }, skill: 0.70, focus: { pay: [], fund: [] } },
+    bank: { name: "Investment banker", pay: 31500, layoff: 0.20, contacts: 4, focus: {
+      pay: [["safe", "Work on small, safe deals"], ["big", "Chase one huge deal"], ["listen", "Find out who's for sale"]],
+      fund: [["loans", "Get your fund cheaper loans"], ["listen", "Find out who's for sale"]] } },
+    economist: { name: "Fed economist", pay: 29500, layoff: 0.02, contacts: 1.5, focus: {
+      pay: [["economy", "Study the economy"], ["rates", "Study interest rates"], ["inflation", "Study inflation"]],
+      fund: [["economy", "Study the economy"], ["rates", "Study interest rates"], ["inflation", "Study inflation"]] } },
+    sales: { name: "Sales rep", pay: 26000, layoff: 0.03, contacts: 2, focus: {
+      pay: [["sell", "Close deals for commission"], ["meet", "Get to know wealthy clients"]],
+      fund: [["raise", "Take new investors to dinner"], ["calm", "Call your worried investors"]] } },
+    agent: { name: "Real estate agent", pay: 26000, layoff: 0, contacts: 1.5, insider: true, focus: {
+      pay: [["show", "Show homes for commission"], ["scout", "Scout for bargains"]],
+      fund: [["scout", "Scout for bargains"], ["rent", "Look after your tenants"]] } },
+    doctor: { name: "Doctor", pay: 27500, layoff: 0, contacts: 1.5, training: 6, jump: 1.75, parttime: 0.35, focus: {
+      pay: [["hospital", "Work normal hours"], ["extra", "Take extra shifts"], ["trials", "Read drug trial results"]],
+      fund: [["clinic", "See patients one day a week"], ["trials", "Read drug trial results"]] } },
+    teacher: { name: "Teacher", pay: 27500, layoff: 0, contacts: 1.5, costs: 23500, pension: 0.6, focus: {
+      pay: [["classes", "Teach extra classes"], ["mentor", "Mentor your best students"]], fund: [] } },
   };
-  const SHOP = { step: 5000, adds: 600, max: 40000, resale: 0.8, slump: 0.25 };
-
-  // What moves each kind of company besides the overall market. These use what
-  // really happened to inflation, interest rates and home prices in that stretch.
-  const DRIVERS = {
-    none:      { say: "Mostly its own news",                   f: () => 0 },
-    oil:       { say: "Rises with inflation",                  f: (n) => 2.5 * (n.inflation - 0.018) },
-    gold:      { say: "Rises with inflation, ignores the market", f: (n) => 4 * (n.inflation - 0.018) },
-    shoppers:  { say: "Hurt by inflation",                     f: (n) => -1.5 * (n.inflation - 0.018) },
-    building:  { say: "Follows home prices",                   f: (n) => 1.2 * ((n.homes[5] + n.homes[6] + n.homes[7]) / 3 - 0.026) },
-    lender:    { say: "Likes rising interest rates",           f: (n) => 0.03 * n.rateChange },
-    rateHater: { say: "Hurt by rising interest rates",         f: (n) => -0.03 * n.rateChange },
+  // Industries where a role can see customers up close
+  const SEES = { owner: ["stores", "food", "travel", "fashion"], doctor: ["biotech", "health"], agent: ["building"] };
+  const SHOP = { open: 40000, max: 8, first: 29000, each: 6200, fade: 0.93, manager: 9000, worth: 4 };
+  const TEAM = {
+    research: { name: "Researchers", costs: [60000, 240000, 900000], does: "Each one covers an industry and tells you which stocks should beat the market. They're right about two times in three." },
+    traders: { name: "Traders", costs: [80000, 300000, 1200000], does: "Big funds move prices against themselves when they trade. Each trader cuts that cost." },
+    relations: { name: "Investor relations", costs: [50000, 200000, 800000], does: "Fewer investors leave after a bad stretch, and more join after a good one." },
   };
-
-  // beta = how hard it moves when the whole market moves. luck = how wild it is on its own.
-  const C = (name, does, ind, driver, beta, luck, growth, price) => ({ name, does, ind, driver, beta, luck, growth, price });
-  const COMPANIES = [
-    C("Kestrel Chips", "Computer chips", "tech", "rateHater", 1.5, 0.20, 16, 84),
-    C("Driftwood Software", "Office software", "tech", "rateHater", 1.3, 0.16, 14, 56),
-    C("Pixelmoth Games", "Video games", "media", "none", 1.1, 0.24, 11, 38),
-    C("Nightjar Studios", "Movies and shows", "media", "none", 1.0, 0.20, 7, 45),
-    C("Gull Harbor Bank", "Regional bank", "money", "lender", 1.1, 0.12, 6, 41),
-    C("Twelve Oaks Bank", "Big city bank", "money", "lender", 1.3, 0.14, 7, 72),
-    C("Copperline Insurance", "Home and car insurance", "money", "lender", 0.8, 0.10, 6, 90),
-    C("Pantry Lane", "Grocery stores", "stores", "none", 0.5, 0.09, 5, 33),
-    C("Marigold Discount", "Bargain stores", "stores", "shoppers", 0.7, 0.13, 7, 48),
-    C("Northfold Outdoor", "Camping gear", "stores", "shoppers", 1.1, 0.18, 9, 27),
-    C("Saltgrass Oil", "Oil wells", "energy", "oil", 0.8, 0.17, 4, 62),
-    C("Big Elbow Gas", "Natural gas", "energy", "oil", 0.7, 0.20, 3, 24),
-    C("Lantern Ridge Gold", "Gold mines", "gold", "gold", 0.1, 0.18, 3, 19),
-    C("Plumbline Homes", "Builds new houses", "building", "building", 1.3, 0.18, 8, 53),
-    C("Quarrystone Cement", "Cement and gravel", "building", "building", 1.0, 0.13, 6, 77),
-    C("Tri-River Power", "Electric company", "utility", "rateHater", 0.4, 0.07, 4, 36),
-    C("Clearbrook Water", "Water company", "utility", "rateHater", 0.4, 0.07, 4, 58),
-    C("Juniper Medical", "Hospital equipment", "health", "none", 0.7, 0.12, 9, 95),
-    C("Halden Bio", "Tests new drugs", "biotech", "none", 1.0, 0.32, 15, 22),
-    C("Skylark Air", "Airline", "travel", "shoppers", 1.4, 0.20, 6, 31),
-    C("Blue Anchor Cruises", "Cruise ships", "travel", "shoppers", 1.4, 0.20, 8, 29),
-    C("Toastworks Cereal", "Breakfast food", "food", "shoppers", 0.5, 0.09, 4, 64),
-    C("Prairie Line Rail", "Freight trains", "industry", "none", 0.9, 0.11, 6, 88),
-    C("Bramble Motors", "Electric trucks", "industry", "rateHater", 1.6, 0.30, 18, 17),
-  ];
-
-  // effect = how much the news really moves the stock on average. The player never sees it.
-  // A third entry means only that industry can get the headline.
-  const NEWS = [
-    ["The CEO bought $2 million of stock with her own money.", 0.07],
-    ["Two directors bought shares after the price fell.", 0.05],
-    ["It raised prices and customers kept buying.", 0.06],
-    ["Its biggest rival is shutting down.", 0.05],
-    ["It is using spare cash to buy back 5% of its shares.", 0.04],
-    ["A large customer signed a five-year contract.", 0.05],
-    ["It paid off a third of its loans early.", 0.03],
-    ["The finance chief quit with no replacement named.", -0.08],
-    ["It delayed its earnings report by three weeks.", -0.08],
-    ["One customer now makes up half of all sales.", -0.05],
-    ["It is selling new shares to pay its bills.", -0.07],
-    ["Several executives sold most of their stock.", -0.05],
-    ["It borrowed heavily to buy a company in a different business.", -0.05],
-    ["It is all over social media and up 30% this month.", -0.05],
-    ["Its new product sold out, and it can't make more until next year.", 0.03, "tech"],
-    ["Unsold products are piling up in its warehouses.", -0.07, "tech"],
-    ["Its last two releases flopped.", -0.05, "media"],
-    ["Subscribers are staying longer than they used to.", 0.05, "media"],
-    ["More of its borrowers are missing payments.", -0.08, "money"],
-    ["Customers moved their savings here from other banks.", 0.05, "money"],
-    ["Unsold inventory is growing twice as fast as sales.", -0.07, "stores"],
-    ["Stores open more than a year are getting busier.", 0.06, "stores"],
-    ["It found more reserves next to a field it already owns.", 0.05, "energy"],
-    ["Its best wells are running dry faster than planned.", -0.07, "energy"],
-    ["Its cost to dig each ounce fell by a tenth.", 0.05, "gold"],
-    ["Buyers are canceling orders.", -0.08, "building"],
-    ["It has a year of orders waiting.", 0.05, "building"],
-    ["The state approved a price increase.", 0.04, "utility"],
-    ["A storm damaged its network, and it isn't fully insured.", -0.05, "utility"],
-    ["Hospitals are signing up for its yearly service plan.", 0.05, "health"],
-    ["Early test results for its main drug look strong.", 0.09, "biotech"],
-    ["It has eight months of cash left.", -0.10, "biotech"],
-    ["Its trial signed up patients faster than planned.", 0.02, "biotech"],
-    ["Bookings for next season are ahead of last year.", 0.05, "travel"],
-    ["Its workers voted to strike.", -0.06, "travel"],
-    ["Store brands are taking its shelf space.", -0.05, "food"],
-    ["It cut package sizes and nobody seemed to notice.", 0.04, "food"],
-    ["It is recalling everything it sold last year.", -0.08, "industry"],
-    ["Its factories are running at full speed.", 0.04, "industry"],
-  ];
-
-  const SHOCKS = ["admitted its accounts were wrong", "was sued by the government", "lost its main building in a fire", "had a huge data breach"];
 
   const PLACES = [
     { name: "Duplex", where: "Old factory city",  col: 5, value: 80000,  rent: 0.095 },
     { name: "Condo",  where: "Beach town",        col: 6, value: 120000, rent: 0.082 },
     { name: "House",  where: "Pricey coast city", col: 7, value: 200000, rent: 0.066 },
+    // Bigger buildings open up as you get richer. The bank cares about their rent, not your paycheck.
+    { name: "Apartment building", where: "Growing suburb", big: true, value: 1.1e6, rent: 0.088, needs: 200000 },
+    { name: "Shopping center", where: "Highway town", big: true, value: 7e6, rent: 0.09, needs: 1.5e6 },
+    { name: "Office tower", where: "Downtown", big: true, value: 45e6, rent: 0.092, needs: 1e7 },
   ];
-  const SHAPE = {
-    Solid: { ask: 1.02, repair: 0.06 }, Dated: { ask: 0.96, repair: 0.20 }, Rough: { ask: 0.88, repair: 0.45 },
-  };
+  // What you charge. empty = the chance it sits empty for half of the six months
+  const RENTS = { low: { name: "Low", rent: 0.93, empty: 0.02 }, fair: { name: "Fair", rent: 1, empty: 0.09 }, high: { name: "High", rent: 1.14, empty: 0.30 } };
+  const SHAPE = { Solid: { ask: 1.02, repair: 0.06 }, Dated: { ask: 0.96, repair: 0.20 }, Rough: { ask: 0.88, repair: 0.45 } };
 
   // ---------- random numbers ----------
   function rand(g) {
@@ -135,11 +80,17 @@ const Engine = (() => {
   const bell = (g) => Math.sqrt(-2 * Math.log(1 - rand(g))) * Math.cos(2 * Math.PI * rand(g));
   const pick = (g, list) => list[Math.floor(rand(g) * list.length)];
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+  const r4 = (x) => Math.round(x * 1e4) / 1e4;
 
-  // ---------- the market: real stretches of history in a new order ----------
-  // The next stretch must begin with interest rates close to where the last one
-  // ended, so rates never jump from 3% to 14% overnight. Unused stretches go first,
-  // and nothing from the last ten years of play can come back.
+  // ---------- the economy: real stretches of history in a new order ----------
+  // US recessions, by half-year, from the official dates
+  const SHRINK = new Set(["1975.1", "1980.1", "1981.2", "1982.1", "1982.2", "1990.2", "1991.1", "2001.1", "2001.2", "2008.1", "2008.2", "2009.1", "2020.1"]);
+  const shrinks = (i) => !!HIST[i] && SHRINK.has(HIST[i][0] + "." + HIST[i][1]);
+  const PHASES = ["shrinking", "recovering", "growing", "slowing"];
+  const phaseOf = HIST.map((_, i) => shrinks(i) ? 0 : shrinks(i - 1) || shrinks(i - 2) || shrinks(i - 3) ? 1 : shrinks(i + 1) || shrinks(i + 2) ? 3 : 2);
+  const LEVEL = [-1, 0.05, 0.35, 0.3];   // how good each phase is for profits
+  // The next stretch has to fit: rates start close to where the last one ended, and a
+  // recession leads to a recovery, not to a boom. Nothing from the last ten years comes back.
   function shuffleHistory(g, turns) {
     const order = g.order || (g.order = []);
     while (order.length < turns) {
@@ -154,184 +105,355 @@ const Engine = (() => {
         return out;
       };
       const gap = (i) => (last === undefined ? 0 : Math.abs(HIST[i][4] - HIST[last][4]));
-      let choice = open(all).filter((i) => gap(i) <= 1);
-      if (!choice.length) choice = open(recent).filter((i) => gap(i) <= 1);
-      if (!choice.length) choice = [open(recent).reduce((a, b) => (gap(b) < gap(a) ? b : a))];
+      const fits = (i) => last === undefined || [[0, 1], [1, 2], [2, 3], [3, 0]][phaseOf[last]].includes(phaseOf[i]);
+      const fresh = open(all), any = open(recent);
+      const choice = [fresh.filter((i) => gap(i) <= 1 && fits(i)), any.filter((i) => gap(i) <= 1 && fits(i)), any.filter((i) => gap(i) <= 1),
+        [any.reduce((a, b) => (gap(b) < gap(a) ? b : a))]].find((x) => x.length);
       const s = pick(g, choice);
       for (let k = s; k < s + len; k++) order.push(k);
     }
   }
-  const period = (g, turn) => {
-    const i = g.order[turn], r = HIST[i], next = HIST[i + 1] || r;
-    return { year: r[0], market: r[2], inflation: r[3], rate: r[4], rateChange: next[4] - r[4], homes: { 5: r[5], 6: r[6], 7: r[7] } };
-  };
+  // t can be negative: those are the years before the game, which the charts show
+  function period(g, t) {
+    const i = g.order[t + RULES.warmup], r = HIST[i], next = HIST[i + 1] || r;
+    return { i, year: r[0], market: r[2], inflation: r[3], rate: r[4], rateChange: next[4] - r[4], homes: { 5: r[5], 6: r[6], 7: r[7] }, home: (r[5] + r[6] + r[7]) / 3, phase: phaseOf[i] };
+  }
+  const bondReturn = (p) => p.rate / 200 - 0.065 * p.rateChange;   // interest, and prices fall when rates rise
   const rateNow = (g) => period(g, Math.min(g.turn, RULES.turns - 1)).rate;
   const mortgageRate = (g) => rateNow(g) + 1.8;
-  const borrowRate = (g) => rateNow(g) + (JOBS[g.job].cheapLoans ? 0 : RULES.borrowExtra);
+  const borrowRate = (g) => rateNow(g) + (g.job === "bank" && g.focus === "loans" ? -1 : g.job === "bank" ? 0.5 : RULES.borrowExtra);
   const savingsRate = (g) => Math.max(0.25, rateNow(g) - 1.5);
 
   // ---------- companies ----------
+  // What you can see: price, profit, growth, margin, debt, the last report, insiders, the headline, the price chart.
+  // What you can't: moat (how hard it is to copy), pulse (is business better or worse than people think), crowd (how loved it is).
+  const cycleOf = (s) => s.turns.reduce((x, a, k) => x + INDUSTRIES[s.key].cycles[k][1] * Math.sin(a), 0);
+  const levelOf = (s, econ) => cycleOf(s) + INDUSTRIES[s.key].economy * econ;   // industry profits against normal, in logs
+  const normal = (g, c) => c.lever * levelOf(g.sectors[c.ind], g.econ);         // the same for one company
   const pe = (c) => c.price / c.earn;
-  const fairPe = (c) => clamp(12 + 0.7 * c.growth, 6, 40);
+  const longRun = (c) => 3 + 5 * c.moat + 0.35 * c.growth;                      // growth it can keep up for years
+  const rateLift = (rate) => clamp(1.25 - 0.045 * rate, 0.6, 1.2);
+  const fairPe = (g, c) => (7 + 1.35 * longRun(c)) * rateLift(rateNow(g));       // what it would be worth on a normal year's profits
+  const interestLoad = (g, c) => c.debt * (rateNow(g) + 2) / 100;               // share of profits that goes to lenders
+  const cover = (g, c) => (interestLoad(g, c) > 0.02 ? Math.exp(normal(g, c)) / interestLoad(g, c) : 50);
+  function makeCompany(g, ind, taken) {
+    const I = INDUSTRIES[ind], free = COMPANIES[ind].filter(([n]) => !taken.has(n)), unseen = free.filter(([n]) => !g.avoid.includes(n)), [name, does] = pick(g, unseen.length ? unseen : free);
+    const c = { name, does, ind, moat: clamp(0.5 + 0.28 * bell(g), 0.05, 0.98), growth: clamp(I.growth + 4 * bell(g), -4, 30), beta: Math.max(0.2, I.beta * (0.85 + 0.3 * rand(g))),
+      luck: I.luck * (0.7 + 0.25 * rand(g)), lever: 0.7 + 0.7 * rand(g), debt: Math.max(0, (ind === "power" || ind === "travel" || ind === "building" ? 3.6 : 2.2) + 2.2 * bell(g)),
+      pulse: bell(g), crowd: 0.5 * bell(g), beat: 0, price: 15 + 70 * rand(g), prices: [], moves: [] };
+    c.earn = c.price / (fairPe(g, c) * Math.exp(0.3 * bell(g))) * Math.exp(normal(g, c));
+    return c;
+  }
+  const byName = (g, n) => g.companies.find((c) => c.name === n);
+  const yearMove = (c) => c.moves.slice(-2).reduce((x, m) => x * (1 + m[0]) / (1 + m[1]), 1) - 1;   // against the market
 
-  // The hidden edge: cheap-for-its-growth stocks drift up, expensive ones drift
-  // down, news matters, and heavy debt hurts when interest rates are high.
-  function edge(g, c) {
-    const value = clamp(RULES.pull * Math.log(fairPe(c) / pe(c)), -0.12, 0.12);
-    return value + (c.news === null ? 0 : NEWS[c.news][1] * RULES.newsPower) + (c.debt === "High" && rateNow(g) > 7 ? -0.03 : 0);
+  // ---------- how every stock's return is decided ----------
+  // The next six months are worked out at the start of the turn, from the world as it is.
+  // That lets clues, research and forecasts point at something real. Nothing you do changes it.
+  //   market   = the real market that half-year, times how sensitive the stock is
+  //   industry = where the industry is in its own cycle, plus rates, inflation and home prices
+  //   profits  = did it earn more or less than people expected
+  //   price    = cheap stocks drift up and expensive ones drift down, measured on a normal year's profits
+  //   mood     = recent winners keep going for a while, and loved stocks fall hard
+  //   luck     = everything nobody could know
+  function decide(g, t) {
+    const now = period(g, t), econ0 = g.econ, econ1 = 0.4 * econ0 + 0.6 * LEVEL[now.phase], sectors = {}, D = { t, econ: econ1, sectors, stocks: {} };
+    for (const [key, s] of Object.entries(g.sectors)) {
+      const I = INDUSTRIES[key], turns = s.turns.map((a, k) => a + 2 * Math.PI / I.cycles[k][0] * clamp(1 + 0.35 * bell(g), 0.2, 1.9)), next = { key, turns };
+      const change = levelOf(next, econ1) - levelOf(s, econ0), shift = cycleOf(next) - cycleOf(s);
+      sectors[key] = { turns, change, move: RULES.cycle * (shift + 0.5 * (change - shift)) + I.rates * now.rateChange + I.inflation * (now.inflation - 0.017) + I.homes * (now.home - 0.024), shock: 0.03 * bell(g) };
+    }
+    const beta = g.companies.reduce((x, c) => x + c.beta, 0) / g.companies.length;
+    const rows = g.companies.map((c) => {
+      const S = sectors[c.ind], tight = cover(g, c), noise = bell(g);
+      const surprise = RULES.surprise * (c.pulse + 0.9 * noise), hurt = surprise < 0 && c.crowd > 0.5 ? 1.7 : 1;
+      const gap = Math.log(fairPe(g, c) / pe(c)) + normal(g, c);
+      const trend = clamp(yearMove(c), -0.5, 0.5);
+      return { c, S, surprise, industry: S.move, profits: surprise * hurt, price: clamp(RULES.value * gap, -0.035, 0.035), mood: RULES.trend * trend - RULES.crowd * c.crowd * Math.abs(c.crowd),
+        strain: tight < 2.2 ? -0.025 : 0, luck: S.shock + c.luck * bell(g), roll: rand(g), deal: rand(g), extra: rand(g), tight };
+    });
+    // The index is the market, so everything except luck is measured against the average stock
+    for (const k of ["industry", "profits", "price", "mood"]) { const avg = rows.reduce((x, r) => x + r[k], 0) / rows.length; for (const r of rows) r[k] -= avg; }
+    for (const r of rows) {
+      const { c } = r; let event = null, luck = r.luck;
+      const market = (c.beta / beta) * (1 + (c.debt > 4 ? 0.15 : 0)) * now.market;
+      if (r.tight < 1.9 && r.roll < (r.tight < 1.2 ? 0.25 : 0.08)) { event = "bust"; luck = -0.9 - market - r.industry; }
+      else if (r.roll > 1 - RULES.shock) { event = W.SHOCKS[Math.floor(r.extra * W.SHOCKS.length)]; luck -= 0.35; }
+      else if (r.deal < RULES.deals * (c.moat > 0.5 ? 1.5 : 0.6) * (r.price > 0 ? 1.4 : 0.7)) { event = "bought"; luck = 0.24 + 0.16 * r.extra; }
+      const parts = { market, industry: r.industry, profits: r.profits + r.strain, price: r.price, mood: r.mood, luck };
+      let total = Object.values(parts).reduce((a, b) => a + b, 0);
+      const real = clamp(total, -0.95, 1.8); parts.luck += real - total; total = real;
+      D.stocks[c.name] = { total, parts, event, surprise: r.surprise };
+    }
+    return D;
   }
-  // The economist's view of the next six months. Right about three times in four.
-  function forecast(g) {
-    const next = period(g, g.turn), before = g.turn ? period(g, g.turn - 1).inflation : next.inflation;
-    const way = (x, gap) => (x > gap ? "rising" : x < -gap ? "falling" : "steady");
-    const say = (truth) => (rand(g) < 0.75 ? truth : pick(g, ["rising", "falling", "steady"].filter((x) => x !== truth)));
-    return { rates: say(way(next.rateChange, 0.15)), inflation: say(way(next.inflation - before, 0.003)),
-      crash: next.market < -0.05 ? rand(g) < 0.75 : rand(g) < 0.12 };
-  }
-  function newReports(g) {
-    if (JOBS[g.job].forecast) g.forecast = forecast(g);
+  // Six months pass for the companies themselves
+  function live(g, D) {
+    const now = period(g, D.t), left = [];
     for (const c of g.companies) {
-      const general = rand(g) < 0.6;   // the rest are headlines only its industry gets
-      const fits = NEWS.map((n, i) => i).filter((i) => (general ? !NEWS[i][2] : NEWS[i][2] === c.ind));
-      c.news = rand(g) < 0.68 && fits.length ? pick(g, fits) : null;
-      if (rand(g) < 0.12) c.debt = pick(g, ["Low", "Medium", "High"]);
-      const seen = edge(g, c) + 0.05 * bell(g);       // the analyst's view is useful but not perfect
-      c.desk = seen > 0.03 ? "Likes it" : seen < -0.03 ? "Avoid" : "No strong view";
+      const d = D.stocks[c.name], S = D.sectors[c.ind];
+      const gap = Math.log(fairPe(g, c) / pe(c)) + normal(g, c);
+      c.price *= 1 + d.total;
+      c.earn *= Math.exp(-0.09 * gap);   // the market is often right: many cheap companies are cheap because profits are about to sag
+      c.earn *= Math.exp(c.growth / 200 + 0.012 + c.lever * S.change + d.surprise + now.inflation * 0.3);
+      c.beat = d.surprise; c.last = d.total; c.why = d.parts;
+      c.growth = clamp(c.growth + 0.10 * (longRun(c) * 0.9 - c.growth) + 22 * d.surprise + 0.9 * bell(g), -12, 40);
+      c.pulse = clamp(0.62 * c.pulse + 0.78 * bell(g), -2.4, 2.4);
+      c.crowd = clamp(0.75 * c.crowd + 1.3 * (d.total - now.market) + 0.18 * bell(g), -1.2, 1.2);
+      c.moat = clamp(c.moat + 0.03 * bell(g), 0.03, 0.98);
+      c.debt = clamp(c.debt * Math.exp(-0.02 - 0.6 * d.surprise) + 0.25 * bell(g), 0, 12);
+      c.prices.push(r4(c.price)); c.moves.push([r4(d.total), r4(now.market)]); if (c.moves.length > 4) c.moves.shift();
+      if (d.event === "bust" || d.event === "bought") left.push(c);
+    }
+    for (const [key, s] of Object.entries(g.sectors)) { s.turns = D.sectors[key].turns; }
+    g.econ = D.econ;
+    for (const s of Object.values(g.sectors)) s.past.push(Math.round(Math.exp(levelOf(s, g.econ)) * 100));
+    g.index.push(r4(g.index[g.index.length - 1] * (1 + now.market)));
+    g.bonds.push(r4(g.bonds[g.bonds.length - 1] * (1 + bondReturn(now))));
+    // Profits across the whole market catch up with prices over time, so P/Es stay believable
+    const drift = g.companies.reduce((x, c) => x + Math.log(pe(c) / fairPe(g, c)) + normal(g, c), 0) / g.companies.length;
+    for (const c of g.companies) c.earn *= Math.exp(0.25 * drift);
+    return left;
+  }
+  function replace(g, gone) {   // a new company joins the market in the same industry
+    for (const c of gone) {
+      const taken = new Set(g.companies.map((x) => x.name)), i = g.companies.indexOf(c), fresh = makeCompany(g, c.ind, taken);
+      fresh.fresh = true; fresh.prices = [r4(fresh.price)]; fresh.since = g.turn;
+      g.companies[i] = fresh; if (g.gone) g.gone[c.name] = { prices: c.prices, since: c.since };
     }
   }
-  function addCompany(g, slot) {
-    const showing = new Set(g.companies.map((c) => c.name));
-    const c = { ...pick(g, COMPANIES.filter((x) => !showing.has(x.name))) };
-    c.base = c.growth;
-    c.growth = clamp(c.growth + 4 * bell(g), -10, 35);
-    c.price *= (0.7 + 0.6 * rand(g));
-    c.debt = pick(g, ["Low", "Medium", "High"]);
-    c.news = null; c.fresh = g.turn > 0;
-    c.earn = c.price / (fairPe(c) * Math.exp(0.35 * bell(g)));
-    g.companies[slot] = c;
-  }
-  // Some stocks you don't hold leave your list, and new ones take their place
-  function swapCompanies(g) {
-    g.companies.forEach((c) => { c.fresh = false; });
-    const free = g.companies.map((c, i) => i).filter((i) => !g.shares[i] && !(g.fund && g.fund.bets[i]));
-    for (let n = 0; n < 2 && free.length; n++) {
-      const i = free.splice(Math.floor(rand(g) * free.length), 1)[0];
-      if (rand(g) < RULES.swap) addCompany(g, i);
+
+  // ---------- clues ----------
+  // Headlines and insiders follow the company's real pulse, but they're wrong some of the time
+  function newClues(g) {
+    for (const c of g.companies) {
+      const truth = c.pulse > 0 ? 1 : -1, strong = Math.abs(c.pulse);
+      const from = (list) => { const own = list.filter((n) => n[1] === c.ind), any = list.filter((n) => !n[1]); return pick(g, own.length && rand(g) < 0.55 ? own : any)[0]; };
+      const x = rand(g);
+      if (Math.abs(c.crowd) > 0.7 && x < 0.35) c.news = pick(g, c.crowd > 0 ? W.HYPE : W.HATED);
+      else if (x < 0.35 + 0.3 * Math.min(strong, 1.5)) c.news = from((rand(g) < 0.82 ? truth : -truth) > 0 ? W.GOOD : W.BAD);
+      else c.news = rand(g) < 0.4 ? pick(g, W.QUIET) : null;
+      const act = rand(g) < 0.22 + 0.2 * strong ? (rand(g) < 0.78 ? truth : -truth) : 0;
+      c.insiders = act > 0 ? "Buying" : act < 0 ? "Selling" : "Quiet";
+      c.expect = Math.round(c.growth + 5 * Math.max(0, c.crowd) - 3 * Math.max(0, -c.crowd) + 1.5 * bell(g));   // loved companies get rosy forecasts
+      c.margin = Math.round(clamp(4 + 20 * c.moat + 3 * normal(g, c) + 1.5 * bell(g), 1, 38));
+    }
+    // What people in the industry say about new supply. Too much of it is how good times end.
+    for (const s of Object.values(g.sectors)) {
+      const I = INDUSTRIES[s.key], rising = s.turns.reduce((x, a, k) => x + I.cycles[k][1] / I.cycles[k][0] * Math.cos(a), 0) / I.cycles.reduce((x, c) => x + c[1] / c[0], 0) + 0.3 * bell(g);
+      const lvl = levelOf(s, g.econ), size = I.cycles.reduce((x, c) => x + c[1], 0) * 0.5 + 0.03;
+      s.demand = lvl > size * 0.6 ? "Strong" : lvl < -size * 0.6 ? "Weak" : "Normal";
+      s.supply = rising > 0.35 ? "Short" : rising < -0.35 ? "Too much coming" : "Balanced";
+    }
+    const D = g.next = decide(g, g.turn);
+    const beats = (c) => D.stocks[c.name].total > period(g, g.turn).market;
+    const call = (c, p) => (rand(g) < p) === beats(c) ? 1 : -1;
+    g.calls = {};
+    for (const c of g.companies) { const luck = rand(g); c.dice = r4(luck); }
+    research(g);
+    // The economist's forecast, the banker's rumors
+    g.forecast = null;
+    if (g.job === "economist") {
+      const now = period(g, g.turn), before = period(g, g.turn - 1), way = (x, gap) => (x > gap ? "rise" : x < -gap ? "fall" : "hold steady");
+      const roll = { rates: rand(g), inflation: rand(g), economy: rand(g) }, other = rand(g);
+      const say = (key, truth, all) => { const wrong = all.filter((x) => x !== truth); return { sure: roll[key] < 0.92, rough: roll[key] < 0.62, truth, wrong: wrong[Math.floor(other * wrong.length)] }; };
+      g.forecast = { rates: say("rates", way(now.rateChange, 0.15), ["rise", "fall", "hold steady"]), inflation: say("inflation", way(now.inflation - before.inflation, 0.003), ["rise", "fall", "hold steady"]),
+        economy: say("economy", now.market < -0.05 ? "bad" : now.market > 0.12 ? "good" : "normal", ["bad", "good", "normal"]) };
+    }
+    g.rumors = null;
+    if (g.job === "bank") {
+      const real = g.companies.filter((c) => D.stocks[c.name].event === "bought").map((c) => c.name), fake = pick(g, g.companies.filter((c) => !real.includes(c.name))).name;
+      g.rumors = [...(rand(g) < 0.85 ? real : []), ...(rand(g) < 0.12 ? [fake] : [])];
     }
   }
-  function newListings(g) {
-    const spots = [0, 1, 2];
-    const insider = JOBS[g.job].insider;   // real estate agents see every listing and skip the buying fee
+  // Who tells you which stocks should beat the market. Works out the same answer however often it runs.
+  const seat = (g) => (g.stage === "fund" ? "fund" : "pay");
+  const coverage = (g) => (JOBS[g.job].covers ? JOBS[g.job].covers[seat(g)] : 0) + (g.fund ? g.fund.team.research : 0) + (g.fund && g.students ? Math.min(3, Math.floor(g.students / 4)) : 0);
+  function research(g) {
+    const D = g.next, market = period(g, g.turn).market;
+    g.calls = {};
+    const add = (c, right, who) => { g.calls[c.name] = { up: (c.dice < right) === (D.stocks[c.name].total > market), who, right }; };
+    const see = SEES[g.job] || [], able = g.job === "owner" || g.job === "agent" || (g.job === "doctor" && g.focus === "trials" && g.turn >= JOBS.doctor.training);
+    if (able) for (const c of g.companies) if (see.includes(c.ind)) add(c, g.job === "doctor" ? 0.8 : 0.68, "you");
+    g.covered = (g.covered || []).filter((k) => g.sectors[k]).slice(0, coverage(g));
+    for (const k of Object.keys(g.sectors)) if (g.covered.length < coverage(g) && !g.covered.includes(k) && !(able && see.includes(k))) g.covered.push(k);
+    const right = JOBS[g.job].skill || 0.64;
+    for (const c of g.companies) if (g.covered.includes(c.ind) && !(g.calls[c.name]?.right >= right)) add(c, right, "team");
+  }
+  const forecast = (g) => {   // what the economist would say, given what she chose to study
+    if (!g.forecast) return null;
+    const out = {}; for (const k of ["economy", "rates", "inflation"]) { const f = g.forecast[k]; out[k] = { say: (g.focus === k ? f.sure : f.rough) ? f.truth : f.wrong, sure: g.focus === k }; }
+    return out;
+  };
+  const rumors = (g) => (g.job === "bank" && g.focus === "listen" ? g.rumors : null);
+
+  // ---------- roles: choices ----------
+  const choices = (g) => (g.job === "doctor" && g.turn < JOBS.doctor.training && !g.fund ? [] : JOBS[g.job].focus[seat(g)]);
+  function setFocus(g, f) {
+    if (g.over || f === g.focus || !choices(g).some(([k]) => k === f)) return false;
+    g.focus = f; research(g); if (g.job === "agent") newListings(g, true); return true;
+  }
+  function setCover(g, key) {   // swap which industry your research covers. The oldest pick drops out.
+    if (g.over || !coverage(g) || !g.sectors[key] || g.covered.includes(key)) return false;
+    g.covered = [...g.covered, key].slice(-coverage(g)); research(g); return true;
+  }
+  // The shop. Customers come and go with your prices and with the economy.
+  const shopEach = (g) => Array.from({ length: g.shop.n }, (_, i) => (i ? SHOP.each * SHOP.fade ** (i - 1) : SHOP.first)).reduce((a, b) => a + b, 0);
+  function shopProfit(g, econ = g.econ) {
+    if (!g.shop) return 0;
+    const m = { fair: 1, low: 0.82, high: 1.2 }[g.focus] || 1, crowd = clamp(1 + 0.24 * (econ - 0.25), 0.7, 1.1);
+    return (shopEach(g) * g.shop.customers * m * crowd - (g.fund && g.fund.outside > 0 ? SHOP.manager : 0)) * g.costs / RULES.costs;
+  }
+  const shopCost = (g) => SHOP.open * g.costs / RULES.costs;
+  const shopWorth = (g) => (g.shop ? Math.max(0, SHOP.worth * ((shopEach(g) - SHOP.first) * g.shop.customers + SHOP.first * 0.35 * g.shop.customers) * g.costs / RULES.costs) : 0);
+  function openShop(g) {
+    if (g.over || !g.shop || g.shop.n >= SHOP.max || g.cash < shopCost(g)) return false;
+    g.cash -= shopCost(g); g.shop.n++; return true;
+  }
+  function sellShops(g) {   // only once you run a fund, because until then it's your job
+    if (g.over || !g.shop || !g.fund) return false;
+    g.cash += shopWorth(g); g.shop = null; return true;
+  }
+  const myHome = (g, id) => (g.over ? null : g.homes.find((x) => x.id === id)), homeDid = (g, k, h, d) => { (g.homeLog = g.homeLog || []).push({ k, n: PLACES[h.place].name, d: Math.round(d) }); return true; };
+  const fixCost = (h) => h.value * (h.shape === "Rough" ? 0.10 : 0.05);
+  function fixHome(g, id) {   // agents know good builders, so for them repairs add much more than they cost
+    const h = myHome(g, id); if (!h || h.shape === "Solid" || g.cash < fixCost(h)) return false;
+    const rough = h.shape === "Rough", pro = g.job === "agent", cost = fixCost(h);
+    g.cash -= cost; h.value *= rough ? (pro ? 1.17 : 1.11) : (pro ? 1.08 : 1.055); h.rent *= rough ? 1.12 : 1.05; h.shape = "Solid"; return homeDid(g, "fix", h, cost);
+  }
+  function setRent(g, id, level) { const h = myHome(g, id); if (!h || !RENTS[level] || (h.level || "fair") === level) return false; h.level = level; return true; }
+  // Borrow against what you own. You get cash today, and the whole loan moves to today's rate.
+  const share = (h) => (PLACES[h.place].big ? 0.65 : 0.75), REFI = 0.02;
+  function cashOut(g, h) { const loan = h.value * share(h), room = PLACES[h.place].big ? Infinity : debtRoom(g) + h.loan; return Math.min(loan, room) * (1 - REFI) - h.loan; }
+  function borrow(g, id) { const h = myHome(g, id), cash = h ? cashOut(g, h) : 0; if (!h || h.selling || cash < h.value * 0.04) return false; h.loan = (h.loan + cash) / (1 - REFI); h.rate = mortgageRate(g); g.cash += cash; return homeDid(g, "borrow", h, cash); }
+  const cutCost = (h) => h.loan * REFI, canCut = (g, h) => h.loan > 0 && h.rate - mortgageRate(g) > 0.6;
+  function cutRate(g, id) { const h = myHome(g, id); if (!h || !canCut(g, h) || g.cash < cutCost(h)) return false; g.cash -= cutCost(h); h.rate = mortgageRate(g); return homeDid(g, "rate", h, 0); }
+  const teamCost = (g, key, level) => TEAM[key].costs.slice(0, level).reduce((a, b) => a + b, 0) * g.costs / g.fund.openCosts;
+  const payroll = (g) => Object.keys(TEAM).reduce((x, k) => x + teamCost(g, k, g.fund.team[k]), 0);
+  function hire(g, key, by) {
+    const n = g.fund ? g.fund.team[key] + by : -1;
+    if (g.over || n < 0 || n > 3) return false;
+    g.fund.team[key] = n; research(g); return true;
+  }
+
+  // ---------- property ----------
+  function newListings(g, again) {
+    if (again) g.rng = g.listRng; else g.listRng = g.rng;
+    const spots = [0, 1, 2], insider = JOBS[g.job].insider, cut = insider && g.focus === "scout" ? 0.93 : 1;
     if (!insider) spots.splice(Math.floor(rand(g) * 3), 1);
     g.listings = spots.map((i) => {
-      const p = PLACES[i], shape = pick(g, Object.keys(SHAPE));
-      const value = p.value * g.homeIndex[p.col] * (0.9 + 0.2 * rand(g));
-      return { id: ++g.ids, place: i, shape, value, fee: insider ? 0 : RULES.buyFee, ask: value * SHAPE[shape].ask * (0.97 + 0.06 * rand(g)) };
+      const p = PLACES[i], shape = pick(g, Object.keys(SHAPE)), value = p.value * g.homeIndex[p.col] * (0.9 + 0.2 * rand(g));
+      return { id: g.turn * 10 + i + 1, place: i, shape, value, fee: insider ? 0 : RULES.buyFee, ask: value * SHAPE[shape].ask * (0.97 + 0.06 * rand(g)) * cut };
     });
+    const roll = [rand(g), rand(g), rand(g), rand(g)], bigs = PLACES.map((p, i) => i).filter((i) => PLACES[i].big && netWorth(g) >= PLACES[i].needs);
+    if (bigs.length) {   // one bigger building at a time, usually the biggest you can get
+      const i = roll[0] < 0.7 ? bigs[bigs.length - 1] : bigs[Math.floor(roll[1] * bigs.length)], shape = Object.keys(SHAPE)[Math.floor(roll[2] * 3)], value = PLACES[i].value * (g.bigIndex || 1) * (0.85 + 0.3 * roll[3]);
+      g.listings.push({ id: g.turn * 10 + i + 1, place: i, shape, value, fee: insider ? 0 : RULES.buyFee, ask: value * SHAPE[shape].ask * (0.97 + 0.06 * rand(g)) * cut });
+    }
   }
 
   // ---------- start ----------
-  function newGame(seed, job) {
+  function newGame(seed, job, avoid = []) {   // avoid = companies from your last games
     const g = {
-      v: 4, stage: "pay", fund: null, seed, rng: seed | 0, job, turn: 0, ids: 0, cash: RULES.startCash, pay: JOBS[job].pay, costs: JOBS[job].costs || RULES.costs, shop: 0, forecast: null,
-      homeIndex: { 5: 1, 6: 1, 7: 1 }, shares: {}, paid: {}, homes: [], listings: [], contacts: 0,
-      record: { turns: 0, you: 1, market: 1 }, why: { economy: 0, clues: 0, luck: 0 },
-      best: null, worst: null, path: [RULES.startCash], recap: null, over: null,
+      v: 5, stage: "pay", fund: null, seed, rng: seed | 0, job, turn: -RULES.warmup, cash: RULES.startCash, pay: JOBS[job].pay, costs: JOBS[job].costs || RULES.costs,
+      focus: (JOBS[job].focus.pay[0] || [null])[0], shop: job === "owner" ? { n: 1, customers: 1 } : null, students: 0, covered: [], calls: {}, callLog: [0, 0],
+      homeIndex: { 5: 1, 6: 1, 7: 1 }, hold: {}, paid: {}, homes: [], listings: [], contacts: 0,
+      record: { turns: 0, last: [] }, why: { economy: 0, picks: 0, luck: 0 },
+      best: null, worst: null, path: [RULES.startCash], recap: null, over: null, econ: 0.2, sectors: {}, companies: [], avoid, index: [100], bonds: [100], gone: {},
     };
-    shuffleHistory(g, RULES.turns + 1);
-    g.companies = [];
-    for (let i = 0; i < RULES.slots; i++) addCompany(g, i);
-    newReports(g);
-    newListings(g);
-    startLog(g);
+    for (let k = 0; k < 40; k++) { g.order = []; shuffleHistory(g, RULES.turns + RULES.warmup + 1); if ([0, 1, 2].every((t) => period(g, t).phase !== 0)) break; }   // nobody starts out in a recession
+    // Eight industries, always with one steady, one fast-growing and one that follows raw materials
+    const keys = Object.keys(INDUSTRIES), must = { owner: ["stores"], doctor: ["biotech"], agent: ["building"] }[job] || [], chosen = new Set(must);
+    for (const list of [["food", "power", "health", "telecom"], ["chips", "software", "biotech", "aerospace"], ["energy", "mining", "farming"], ["banks", "insurers", "building"]]) if (!list.some((k) => chosen.has(k))) chosen.add(pick(g, list));
+    while (chosen.size < RULES.industries) chosen.add(pick(g, keys));
+    for (const key of keys.filter((k) => chosen.has(k))) g.sectors[key] = { key, turns: INDUSTRIES[key].cycles.map(() => rand(g) * 2 * Math.PI), past: [] };
+    for (const key of Object.keys(g.sectors)) for (let i = 0; i < 2; i++) { const c = makeCompany(g, key, new Set(g.companies.map((x) => x.name))); c.since = -RULES.warmup; c.prices = [r4(c.price)]; g.companies.push(c); }
+    for (; g.turn < 0; g.turn++) { const left = live(g, decide(g, g.turn)); g.turn++; replace(g, left); g.turn--; }
+    for (const c of g.companies) c.fresh = false;
+    g.gone = {};
+    newListings(g); newClues(g); startLog(g);
     return g;
   }
 
   // ---------- money ----------
-  const stockValue = (g) => g.companies.reduce((s, c, i) => s + (g.shares[i] || 0) * c.price, 0);
+  const stockValue = (g) => Object.values(g.hold).reduce((a, b) => a + b, 0);
   const homeValue = (g) => g.homes.reduce((s, h) => s + h.value, 0);
   const debt = (g) => g.homes.reduce((s, h) => s + h.loan, 0);
-  const netWorth = (g) => g.cash + stockValue(g) + homeValue(g) - debt(g) + (g.fund ? g.fund.mine : 0) + (g.shop || 0) * SHOP.resale;
-  const vsMarket = (g) => g.record.you / g.record.market - 1;
-  function goals(g) {
-    return {
-      money: netWorth(g) >= RULES.goal,
-      time: g.record.turns >= RULES.recordTurns,
-      record: g.record.turns > 0 && vsMarket(g) >= -RULES.recordGap,
-    };
-  }
+  const netWorth = (g) => g.cash + stockValue(g) + homeValue(g) - debt(g) + (g.fund ? g.fund.mine : 0) + (g.fund && g.shop ? shopWorth(g) : g.shop ? (g.shop.n - 1) * shopCost(g) * 0.7 : 0);
+  // Your record is the last three years, so one bad stretch doesn't follow you forever
+  const vsMarket = (g) => g.record.last.reduce((x, [you, market]) => x * (1 + you) / (1 + market), 1) - 1;
+  const goals = (g) => ({ money: netWorth(g) >= RULES.goal, time: g.record.turns >= RULES.recordTurns, record: g.record.turns > 0 && vsMarket(g) >= -RULES.recordGap });
   const canOpen = (g) => { const k = goals(g); return !g.over && g.stage === "pay" && k.money && k.time && k.record; };
 
-  // ---------- choices. Each one returns true if it happened ----------
-  function buyStock(g, i, dollars) {
-    dollars = Math.min(dollars, g.cash);
-    if (g.over || g.fund || !(dollars > 0)) return false;
-    g.shares[i] = (g.shares[i] || 0) + dollars / g.companies[i].price;
-    g.paid = g.paid || {};
-    if (g.paid[i] !== undefined || g.shares[i] * g.companies[i].price <= dollars + 0.01) g.paid[i] = (g.paid[i] || 0) + dollars;
-    g.cash -= dollars;
+  // ---------- your positions. Each one returns true if something changed ----------
+  const investable = (g) => Math.max(0, g.cash) + stockValue(g);
+  const weight = (g, n) => (g.fund ? g.fund.bets[n] || 0 : investable(g) > 0 ? (g.hold[n] || 0) / investable(g) : 0);
+  function trade(g, n, dollars) {   // + buys, - sells
+    if (g.over || g.fund) return false;
+    const have = g.hold[n] || 0;
+    if (dollars > 0) {
+      dollars = Math.min(dollars, g.cash); if (!(dollars > 0.5)) return false;
+      g.hold[n] = have + dollars; g.paid[n] = (g.paid[n] || 0) + dollars; g.cash -= dollars; return true;
+    }
+    dollars = Math.min(-dollars, have); if (!(dollars > 0)) return false;
+    if (dollars > have - 1) { dollars = have; delete g.hold[n]; delete g.paid[n]; } else { g.paid[n] *= 1 - dollars / have; g.hold[n] = have - dollars; }
+    g.cash += dollars; return true;
+  }
+  const limit = (n) => (isWide(n) ? RULES.maxWide : RULES.maxBet);
+  // One control for everything: make this position w of your money (or of the fund)
+  function setWeight(g, n, w) {
+    if (g.over) return false;
+    w = Math.round(w * 100) / 100;
+    if (!g.fund) return trade(g, n, clamp(w, 0, 1) * investable(g) - (g.hold[n] || 0));
+    const old = g.fund.bets[n] || 0, room = RULES.maxTotal - (bets(g).total - Math.abs(old)), top = Math.min(limit(n), Math.floor(room * 100 + 1e-6) / 100);
+    w = clamp(w, -top, top); if (w === old) return false;
+    if (w === 0) delete g.fund.bets[n]; else g.fund.bets[n] = w;
     return true;
   }
-  function sellStock(g, i, dollars) {
-    const have = (g.shares[i] || 0) * g.companies[i].price;
-    if (g.over || !(dollars > 0) || !(have > 0)) return false;
-    if (dollars >= have - 0.01) { g.cash += have; delete g.shares[i]; if (g.paid) delete g.paid[i]; return true; }
-    if (g.paid?.[i] !== undefined) g.paid[i] *= 1 - dollars / have;
-    g.shares[i] -= dollars / g.companies[i].price;
-    g.cash += dollars;
-    return true;
+  const mine = (g) => Object.keys(g.fund ? g.fund.bets : g.hold);
+  function clearAll(g) { let any = false; for (const n of mine(g)) any = setWeight(g, n, 0) || any; return any; }
+  function evenOut(g) {   // same amount in everything you own
+    const list = mine(g); if (g.over || !list.length) return false;
+    if (!g.fund) { const each = stockValue(g) / list.length; let any = false; for (const n of list) if (g.hold[n] > each) any = trade(g, n, each - g.hold[n]) || any; for (const n of list) if ((g.hold[n] || 0) < each) any = trade(g, n, each - (g.hold[n] || 0)) || any; return any; }
+    const b = bets(g), each = Math.min(RULES.maxBet, Math.floor(b.total / list.length * 100) / 100); let any = false;
+    const was = { ...g.fund.bets }; for (const n of list) setWeight(g, n, 0); for (const n of list) { setWeight(g, n, Math.sign(was[n]) * each); any = any || g.fund.bets[n] !== was[n]; } return any;
   }
-  const homeCost = (l) => l.ask * (RULES.down + (l.fee ?? RULES.buyFee));
-  function homeBlock(g, l) {   // why you can't buy it, or null if you can
-    if (debt(g) + l.ask * (1 - RULES.down) > Math.max(g.pay, g.fund ? g.fund.lastPay : 0) * 2 * RULES.debtToPay) return "The bank says you owe too much for your income.";
-    if (homeCost(l) > g.cash) return "short";
-    return null;
+  function investCash(g) {   // put spare cash into what you already own, in the same mix
+    const total = stockValue(g), cash = g.cash; if (g.over || g.fund || !(total > 0) || cash < 1) return false;
+    const share = Object.entries(g.hold).map(([n, v]) => [n, v / total]); for (const [n, s] of share) trade(g, n, cash * s); return true;
+  }
+  function followCalls(g) {   // spread your money over the stocks your research likes
+    const up = g.companies.filter((c) => g.calls[c.name]?.up).map((c) => c.name), down = g.companies.filter((c) => g.calls[c.name] && !g.calls[c.name].up).map((c) => c.name);
+    if (g.over || !up.length) return false;
+    clearAll(g);
+    if (!g.fund) { const cash = g.cash; for (const n of up) trade(g, n, cash / up.length); return true; }
+    for (const n of up) setWeight(g, n, Math.min(0.4, Math.floor(100 / up.length) / 100)); for (const n of down) setWeight(g, n, -Math.min(0.2, 0.5 / down.length)); return true;
+  }
+
+  // Auto-follow does it for you as each turn begins. With no picks, new cash goes into what you already own.
+  function autoFollow(g) { return followCalls(g) || (!g.fund && investCash(g)); }
+  function setAuto(g, on) { if (g.over || !!g.auto === on) return false; g.auto = on; if (on) autoFollow(g); return true; }
+
+  const downPay = (l) => 1 - share(l), homeCost = (l) => l.ask * (downPay(l) + (l.fee ?? RULES.buyFee));
+  const debtRoom = (g) => Math.max(g.pay, g.fund ? g.fund.lastPay : 0) * 2 * RULES.debtToPay - g.homes.reduce((s, h) => s + (PLACES[h.place].big ? 0 : h.loan), 0);
+  function homeBlock(g, l) {
+    if (g.homes.length >= 12) return "Twelve properties is as many as you can look after.";
+    if (!PLACES[l.place].big && l.ask * (1 - downPay(l)) > debtRoom(g)) return "The bank says you owe too much for your income.";
+    return homeCost(l) > g.cash ? "short" : null;
   }
   function buyHome(g, id) {
     const l = g.listings.find((x) => x.id === id);
     if (g.over || !l || homeBlock(g, l)) return false;
     g.cash -= homeCost(l);
-    g.homes.push({ id: l.id, place: l.place, shape: l.shape, value: l.value, loan: l.ask * (1 - RULES.down), rate: mortgageRate(g),
-      rent: l.value * PLACES[l.place].rent / 2, selling: false });
+    g.homes.push({ id: l.id, place: l.place, shape: l.shape, value: l.value, loan: l.ask * (1 - downPay(l)), rate: mortgageRate(g), rent: l.value * PLACES[l.place].rent / 2, selling: false });
     g.listings = g.listings.filter((x) => x.id !== id);
     return true;
   }
-  function listHome(g, id) {   // it sells at the end of the turn, at whatever the price is then
-    const h = g.homes.find((x) => x.id === id);
-    if (g.over || !h) return false;
-    h.selling = !h.selling;
-    return true;
-  }
-  function growShop(g) {   // shop owners only: pay now for a bigger paycheck later
-    if (g.over || g.fund || !JOBS[g.job].shop || g.cash < SHOP.step || g.shop >= SHOP.max) return false;
-    g.cash -= SHOP.step; g.shop += SHOP.step; g.pay += SHOP.adds;
-    return true;
-  }
-  const homeIncome = (h) => h.rent * (1 - RULES.upkeep) - h.loan * h.rate / 200;
+  function listHome(g, id) { const h = g.homes.find((x) => x.id === id); if (g.over || !h) return false; h.selling = !h.selling; return true; }
+  const homeIncome = (h, extra = 1) => h.rent * RENTS[h.level || "fair"].rent * extra * (1 - RULES.upkeep) - h.loan * h.rate / 200;
 
-  // ---------- how every stock's return is decided ----------
-  // economy = the market times how sensitive the stock is, plus its industry's driver (real history)
-  // clues   = the hidden edge from its price, news and debt
-  // luck    = an industry surprise, a company surprise, and rare disasters
-  function moveStocks(g, now) {
-    const surprise = {};
-    return g.companies.map((c) => {
-      if (!(c.ind in surprise)) surprise[c.ind] = RULES.industry * bell(g);
-      const beta = c.beta + (c.debt === "High" ? 0.2 : 0);
-      const economy = beta * now.market + DRIVERS[c.driver].f(now), clues = edge(g, c);
-      const bad = rand(g) < RULES.shock ? pick(g, SHOCKS) : null;
-      const total = clamp(economy + clues + surprise[c.ind] + c.luck * bell(g) - (bad ? 0.45 : 0), -0.85, 1.5);
-      c.last = total;
-      c.price *= 1 + total;
-      c.earn *= Math.exp(c.growth / 200);
-      c.growth = clamp(c.growth + 0.25 * (c.base - c.growth) + 4 * bell(g), -12, 40);
-      return { name: c.name, total, economy, clues, luck: total - economy - clues, bad };
-    });
-  }
-
-  // Remember the best and worst call of the game, for the ending
   function remember(g, name, bet, moved, dollars) {
-    const call = { name, bet, moved, dollars, year: HIST[g.order[g.turn]][0], fund: !!g.fund };
+    const call = { name, bet, moved, dollars, year: period(g, g.turn).year, fund: !!g.fund };
     if (dollars > 0 && !(g.best && g.best.dollars >= dollars)) g.best = call;
     if (dollars < 0 && !(g.worst && g.worst.dollars <= dollars)) g.worst = call;
   }
@@ -339,22 +461,22 @@ const Engine = (() => {
   // ---------- your fund ----------
   const FEES = { yearly: [0.01, 0.02, 0.03], profit: [0.10, 0.20, 0.30] };
   const fundSize = (g) => g.fund.outside + g.fund.mine;
-  // How much investors hand you on day one. No luck here, so the player can see the tradeoff first.
   function raiseQuote(g, yearly, profit, share) {
-    const known = 2e6 * Math.sqrt(g.contacts), record = clamp(1 + 2.5 * vsMarket(g), 0.4, 3);
+    const known = 2e6 * Math.sqrt(g.contacts + g.students), record = clamp(1 + 2.5 * vsMarket(g), 0.4, 3);
     const price = { 0.01: 1.35, 0.02: 1, 0.03: 0.7 }[yearly] * { 0.1: 1.2, 0.2: 1, 0.3: 0.75 }[profit];
     return known * record * price * (0.8 + 0.5 * share);
   }
   function openFund(g, yearly = 0.02, profit = 0.2, share = 0.5) {
     if (!canOpen(g)) return false;
-    g.companies.forEach((c, i) => sellStock(g, i, 1e15));
-    if (g.shop) { g.cash += g.shop * SHOP.resale; g.shop = 0; }
-    const outside = raiseQuote(g, yearly, profit, share), mine = Math.max(0, g.cash) * share;
-    g.cash -= mine;
-    g.stage = "fund"; g.recap = null;
-    g.fund = { yearly, profit, outside, mine, first: outside, bets: {}, opened: g.turn, openWorth: netWorth({ ...g, fund: { mine } }),
+    for (const n of Object.keys(g.hold)) trade(g, n, -1e15);
+    const outside = raiseQuote(g, yearly, profit, share), own = Math.max(0, g.cash) * share;
+    g.cash -= own; g.stage = "fund"; g.recap = null;
+    g.fund = { yearly, profit, outside, mine: own, first: outside, bets: {}, opened: g.turn, openCosts: g.costs, team: { research: 0, traders: 0, relations: 0 },
       nav: 1, high: 1, track: 1, index: 1, history: [], lastPay: 0, fees: 0, investorGain: 0, ownGain: 0, peak: outside };
-    if (g.log) g.then = { ...picture(g), homes: g.then.homes, open: { k: "open", yearly, profit, raised: Math.round(outside), mine: Math.round(mine) } };
+    g.fund.openWorth = netWorth(g);
+    const list = choices(g); if (list.length && !list.some(([k]) => k === g.focus)) g.focus = list[0][0];
+    research(g);
+    g.then = { ...picture(g), homes: g.then.homes, shops: g.then.shops, open: { k: "open", yearly, profit, raised: Math.round(outside), mine: Math.round(own) } };
     return true;
   }
   const bets = (g) => {
@@ -362,250 +484,211 @@ const Engine = (() => {
     for (const w of Object.values(g.fund.bets)) w > 0 ? (long += w) : (short -= w);
     return { long, short, total: long + short, borrowed: Math.max(0, long - short - 1) };
   };
-  // w = share of the fund in this stock. Above zero you profit if it rises, below zero if it falls.
-  function setBet(g, i, w) {
-    if (g.over || !g.fund) return false;
-    w = Math.round(w * 100) / 100;
-    const old = g.fund.bets[i] || 0;
-    if (Math.abs(w) > RULES.maxBet + 1e-9 || w === old) return false;
-    if (Math.abs(w) > Math.abs(old) && bets(g).total - Math.abs(old) + Math.abs(w) > RULES.maxTotal + 1e-9) return false;
-    if (w === 0) delete g.fund.bets[i]; else g.fund.bets[i] = w;
-    return true;
-  }
-  function moveMoney(g, dollars) {   // your own money: + puts it in the fund, - takes it out
+  function moveMoney(g, dollars) {
     if (g.over || !g.fund) return false;
     dollars = clamp(dollars, -g.fund.mine, Math.max(0, g.cash));
     if (Math.abs(dollars) < 1) return false;
     g.cash -= dollars; g.fund.mine += dollars;
     return true;
   }
+  const KINDS = { economy: ["market", "industry"], picks: ["profits", "price", "mood"], luck: ["luck"] };
+  const kind = (parts, k) => KINDS[k].reduce((x, p) => x + parts[p], 0);
   function runFund(g, now, moves, recap, events) {
-    const f = g.fund, size = fundSize(g), b = bets(g), out = { size, stocks: [] };
-    let economy = 0, clues = 0, luck = 0;
-    moves.forEach((m, i) => {
-      const w = f.bets[i]; if (!w) return;
-      economy += w * m.economy; clues += w * m.clues; luck += w * m.luck;
-      out.stocks.push({ name: m.name, bet: w, total: w * m.total, economy: w * m.economy, clues: w * m.clues, luck: w * m.luck, stock: m.total });
+    const f = g.fund, size = fundSize(g), b = bets(g), out = { size }, by = { economy: 0, picks: 0, luck: 0 };
+    let gain = 0;
+    for (const m of moves) {
+      const w = f.bets[m.name]; if (!w) continue;
+      gain += w * m.total; for (const k in by) by[k] += w * kind(m.parts, k);
       remember(g, m.name, w, m.total, size * w * m.total);
-      if (m.bad) events.push(`${m.name} ${m.bad}. Nobody saw it coming.`);
-    });
+    }
     // Big funds move prices when they trade, so good ideas earn them less
-    const tooBig = clues > 0 ? -clues * size / (size + RULES.bigFund) : 0;
+    const big = RULES.bigFund * (1 + f.team.traders), tooBig = by.picks > 0 ? -by.picks * size / (size + big) : 0;
     const idle = 1 - b.long + b.short;
     const interest = (idle >= 0 ? idle * savingsRate(g) : idle * borrowRate(g)) / 200 - b.short * RULES.shortFee / 200;
-    const gross = Math.max(-1, economy + clues + luck + tooBig + interest);
+    const gross = Math.max(-1, gain + tooBig + interest);
 
     // Fees. The profit fee only counts gains above the fund's best level so far.
-    const start = f.outside, before = f.nav;
-    const yearlyFee = f.yearly / 2;
+    const start = f.outside, before = f.nav, yearlyFee = f.yearly / 2;
     let nav = f.nav * (1 + gross) * (1 - yearlyFee);
     const profitFee = Math.max(0, nav - f.high) * f.profit;
-    nav -= profitFee;
-    f.high = Math.max(f.high, nav); f.nav = Math.max(nav, 0);
-    const net = f.nav / before - 1 || 0;
-    const feeYear = start * (1 + gross) * yearlyFee, feeProfit = before > 0 ? start * profitFee / before : 0;
-    f.track *= 1 + net;
-    f.outside = start * (1 + net);
-    f.investorGain += start * net;
+    nav -= profitFee; f.high = Math.max(f.high, nav); f.nav = Math.max(nav, 0);
+    const net = f.nav / before - 1 || 0, feeYear = start * (1 + gross) * yearlyFee, feeProfit = before > 0 ? start * profitFee / before : 0;
+    f.track *= 1 + net; f.outside = start * (1 + net); f.investorGain += start * net;
     const own = f.mine * gross; f.mine += own; f.ownGain += own;
     f.index *= 1 + now.market;
     if (f.nav <= 0) { f.nav = 1; f.high = 1; events.push("Your bets lost everything in the fund."); }
 
     // Running costs and tax, then the rest is yours
-    const office = start > 0 ? RULES.officeCost * g.costs / (JOBS[g.job].costs || RULES.costs) + RULES.officeShare * start : 0;
+    const team = payroll(g), office = (start > 0 ? RULES.officeCost * g.costs / f.openCosts + RULES.officeShare * start : 0) + team;
     const profit = feeYear + feeProfit - office, tax = Math.max(0, profit) * RULES.tax, pay = profit - tax;
     g.cash += pay; f.fees += pay; f.lastPay = Math.max(0, pay);
 
     // Investors compare you with an index fund over the last year, and losses scare them
     f.history.push([net, now.market]);
-    const last = f.history.slice(-2), grow = (k) => last.reduce((x, h) => x * (1 + h[k]), 1);
-    const ahead = grow(0) - grow(1);
-    let rate = 2 * ahead + 0.4 * Math.min(0, net) + 0.04 * bell(g);
+    const last = f.history.slice(-2), grow = (k) => last.reduce((x, h) => x * (1 + h[k]), 1), ahead = grow(0) - grow(1), sales = g.job === "sales";
+    let rate = 2 * ahead + 0.4 * Math.min(0, net) + 0.04 * bell(g) + (sales && g.focus === "raise" ? 0.05 : 0);
     if (f.nav < 0.75 * f.high && ahead < 0) rate -= 0.15;
-    rate = clamp(rate, -0.6, 0.6);
+    rate *= rate < 0 ? (1 - 0.18 * f.team.relations) * (sales && g.focus === "calm" ? 0.5 : 1) : 1 + 0.12 * f.team.relations;
+    rate = clamp(rate, -0.6, 0.5);
     let flow = f.outside * rate;
     if (ahead > 0.02) flow += f.first * clamp(ahead, 0, 0.3) * (0.5 + g.contacts / 60);
-    if (start > 0 && f.outside + flow < RULES.minFund) {
-      flow = -f.outside;
-      events.push("Your last investors left. You're running only your own money until you build a new record.");
-    }
-    f.outside += flow;
-    f.peak = Math.max(f.peak, f.outside);
-    for (const [k, v] of [["economy", economy], ["clues", clues + tooBig], ["luck", luck]]) f[k] = (f[k] || 0) + size * v;
-    Object.assign(out, { gross, net, economy, clues, luck, tooBig, interest, feeYear, feeProfit, office, tax, pay, ahead, flow, own });
-    recap.fund = out;
+    if (start > 0 && f.outside + flow < RULES.minFund) { flow = -f.outside; events.push("Your last investors left. You took your old job back, and you still run your own money."); }
+    f.outside += flow; f.peak = Math.max(f.peak, f.outside);
+    by.picks += tooBig; for (const k in by) f[k] = (f[k] || 0) + size * by[k];
+    recap.fund = Object.assign(out, by, { gross, net, tooBig, interest, feeYear, feeProfit, office, team, tax, pay, ahead, flow, own });
   }
 
-  // ---------- history: what you did each turn, and every price along the way ----------
+  // ---------- history: what you did each turn ----------
   // g.then is a picture of your holdings when the turn began. Comparing it with now
   // gives your real moves, so buying and undoing leaves nothing behind.
-  function picture(g) {
-    return { shares: { ...g.shares }, bets: { ...(g.fund ? g.fund.bets : {}) }, homes: g.homes.map((h) => h.id), shop: g.shop || 0, mine: g.fund ? g.fund.mine : 0 };
-  }
-  function notePrices(g, onlyNew) {   // the 1 marks a stock that just joined, so its line starts fresh
-    for (const c of g.companies) if (!onlyNew || c.fresh) (g.prices[c.name] = g.prices[c.name] || []).push(onlyNew ? [g.turn, c.price, 1] : [g.turn, c.price]);
-  }
-  function startLog(g) {
-    g.log = []; g.logFrom = g.turn; g.prices = {}; g.then = picture(g);
-    for (const c of g.companies) g.prices[c.name] = [[g.turn, c.price, 1]];
-  }
+  const picture = (g) => ({ hold: { ...g.hold }, bets: { ...(g.fund ? g.fund.bets : {}) }, homes: g.homes.map((h) => h.id), shops: g.shop ? g.shop.n : 0, mine: g.fund ? g.fund.mine : 0, team: { ...(g.fund ? g.fund.team : {}) }, focus: g.focus });
+  function startLog(g) { g.log = []; g.then = picture(g); }
   function actions(g) {
     const was = g.then, out = [];
     if (was.open) out.push(was.open);
-    g.companies.forEach((c, i) => {
-      if (g.fund) {
-        const from = was.bets[i] || 0, to = g.fund.bets[i] || 0;
-        if (Math.abs(to - from) > 0.001) out.push({ k: "bet", n: c.name, from, to });
-      } else {
-        const d = ((g.shares[i] || 0) - (was.shares[i] || 0)) * c.price;
-        if (Math.abs(d) >= 1) out.push({ k: d > 0 ? "buy" : "sell", n: c.name, d: Math.round(Math.abs(d)), all: d < 0 && !g.shares[i] });
-      }
-    });
-    for (const h of g.homes) {
-      if (!was.homes.includes(h.id)) out.push({ k: "home", n: PLACES[h.place].name, d: Math.round(h.value) });
-      if (h.selling) out.push({ k: "sellhome", n: PLACES[h.place].name });
-    }
-    if ((g.shop || 0) > was.shop) out.push({ k: "shop", d: g.shop - was.shop });
-    if (g.fund && Math.abs(g.fund.mine - was.mine) >= 1) out.push({ k: "money", d: Math.round(g.fund.mine - was.mine) });
+    if (g.fund) for (const n of new Set([...Object.keys(was.bets), ...Object.keys(g.fund.bets)])) { const from = was.bets[n] || 0, to = g.fund.bets[n] || 0; if (Math.abs(to - from) > 0.001) out.push({ k: "bet", n, from, to }); }
+    else for (const n of new Set([...Object.keys(was.hold), ...Object.keys(g.hold)])) { const d = (g.hold[n] || 0) - (was.hold[n] || 0); if (Math.abs(d) >= 1) out.push({ k: d > 0 ? "buy" : "sell", n, d: Math.round(Math.abs(d)), all: d < 0 && !g.hold[n] }); }
+    for (const h of g.homes) { if (!was.homes.includes(h.id)) out.push({ k: "home", n: PLACES[h.place].name, d: Math.round(h.value) }); if (h.selling) out.push({ k: "sellhome", n: PLACES[h.place].name }); }
+    out.push(...(g.homeLog || []));
+    if ((g.shop ? g.shop.n : 0) !== was.shops) out.push({ k: "shop", d: (g.shop ? g.shop.n : 0) - was.shops });
+    if (g.fund && !was.open) { if (Math.abs(g.fund.mine - was.mine) >= 1) out.push({ k: "money", d: Math.round(g.fund.mine - was.mine) }); }
+    if (g.fund) for (const k in TEAM) { const d = g.fund.team[k] - (was.team[k] || 0); if (d) out.push({ k: "team", n: k, d }); }
+    if (g.focus !== was.focus && !was.open) out.push({ k: "focus", n: (choices(g).find(([k]) => k === g.focus) || [])[1] });
     return out;
   }
 
   // ---------- six months go by ----------
   function endTurn(g) {
     if (g.over) return g;
-    if (!g.log) startLog(g);
-    const did = actions(g);
-    const now = period(g, g.turn), job = JOBS[g.job], events = [], before = netWorth(g);
-    const recap = { market: now.market, inflation: now.inflation, before, stocks: [], homes: [], events, pay: 0, costs: g.costs };
+    const did = actions(g), D = g.next, now = period(g, g.turn), job = JOBS[g.job], events = [], before = netWorth(g), inflate = g.costs / (job.costs || RULES.costs);
+    const recap = { market: now.market, inflation: now.inflation, phase: now.phase, before, homes: [], events, pay: 0, costs: g.costs, fund: null };
+    const bad = now.market < -0.05, good = clamp(0.5 + 2.5 * (now.market - 0.05), 0, 1.3), focus = g.focus;
 
-    // Job. Once you run a fund, your fees are your pay (teachers also keep a pension).
-    if (g.fund) recap.pay = g.pay * (job.pension || 0);
-    else {
-      let pay = g.pay;
-      if (job.bonus) {
-        const homes = (now.homes[5] + now.homes[6] + now.homes[7]) / 3;
-        const good = job.follows === "homes" ? 0.6 + 8 * (homes - 0.026) : 0.5 + 2 * (now.market - 0.05);
-        pay += job.bonus * (g.pay / job.pay) * clamp(good + 0.25 * bell(g), 0, 1.4);
+    // ---- your job ----
+    let pay = g.pay;
+    if (g.shop) {
+      const drift = { fair: 0, low: 0.05, high: -0.06 }[focus] || 0;
+      pay = shopProfit(g, D.econ) * (1 + 0.05 * bell(g)); g.shop.customers = clamp(g.shop.customers * (1 + drift + 0.02 * bell(g)), 0.4, 2);
+      if (D.econ < -0.3) events.push(`Customers are cutting back, so your ${g.shop.n > 1 ? "shops" : "shop"} earned less.`);
+    } else if (g.job === "owner") pay = 0;
+    else if (g.fund) {
+      pay = g.pay * (job.pension || (g.job === "doctor" ? (focus === "clinic" ? job.parttime : 0) : 0));
+      if (g.fund.outside <= 0) pay = Math.max(pay, g.pay);   // with no investors left, you take your old job back
+    } else {
+      if (g.job === "bank") {
+        if (focus === "safe") pay += (bad ? 1500 : 5000) * inflate;
+        if (focus === "big") { const won = rand(g) < clamp(0.36 + 1.2 * (now.market - 0.03), 0.08, 0.6); if (won) pay += 26000 * inflate; events.push(won ? `Your huge deal closed. Your bonus was ${money(26000 * inflate)}.` : "Your huge deal fell apart, so there was no bonus."); }
       }
-      if (job.shop && now.market < -0.05) { pay *= 1 - SHOP.slump; events.push("Customers cut back, and your shop earned a quarter less."); }
-      if (rand(g) < (now.market < -0.05 ? job.layoff : job.layoff / 6)) {
-        pay *= 0.5;
-        events.push("You were laid off and lost three months of pay before finding a new job.");
-      }
-      recap.pay = pay;
-      if (job.training && g.turn + 1 === job.training) { g.pay *= job.jump; events.push(`Your training is over. Your pay jumps to ${money(g.pay)} every six months.`); }
+      if (g.job === "sales") { if (focus === "sell") pay += 9000 * inflate * clamp(good + 0.25 * bell(g), 0, 1.4); else { pay -= 1500 * inflate; g.contacts += 5; } }
+      if (g.job === "agent" && focus === "show") pay += 8000 * inflate * clamp(0.6 + 8 * (now.home - 0.024) + 0.25 * bell(g), 0, 1.4);
+      if (g.job === "doctor" && g.turn >= job.training) pay *= focus === "extra" ? 1.25 : focus === "trials" ? 0.9 : 1;
+      if (g.job === "teacher") { if (focus === "classes") pay += 2800 * inflate; else g.students++; }
+      const chance = bad ? job.layoff : job.layoff / 6, roll = rand(g);
+      if (g.turn >= 2 && roll < chance) { pay *= 0.5; events.push("You were laid off and lost three months of pay before finding a new job."); }
     }
+    recap.pay = pay;
+    if (job.training && g.turn + 1 === job.training) { g.pay *= job.jump; events.push(`Your training is over. Your pay jumps to ${money(g.pay)} every six months, and you can now choose how to spend your time.`); }
     recap.interest = g.cash >= 0 ? g.cash * savingsRate(g) / 200 : g.cash * RULES.cardRate;
     g.cash += recap.interest + recap.pay - g.costs;
     g.contacts += job.contacts;
 
-    // Stocks
-    const inStocks = stockValue(g), worth = g.companies.map((c, i) => (g.shares[i] || 0) * c.price), moves = moveStocks(g, now);
-    recap.moves = moves.map((m, i) => ({ name: m.name, total: m.total, value: worth[i], bet: g.fund ? g.fund.bets[i] || 0 : 0 }));
+    // ---- stocks ----
+    const wide = [[INDEX, now.market], [BONDS, bondReturn(now)]].map(([name, total]) => ({ name, total, parts: { market: total, industry: 0, profits: 0, price: 0, mood: 0, luck: 0 }, event: null }));
+    const moves = [...g.companies.map((c) => ({ name: c.name, ind: c.ind, ...D.stocks[c.name] })), ...wide], inStocks = stockValue(g) - (g.hold[BONDS] || 0);
+    for (const m of moves) {
+      m.value = g.hold[m.name] || 0; m.bet = g.fund ? g.fund.bets[m.name] || 0 : 0;
+      const own = m.value > 0 || m.bet, call = g.calls[m.name];
+      if (call) { g.callLog[1]++; if (call.up === m.total > now.market) g.callLog[0]++; m.call = call.up; }
+      if (m.event === "bought") events.push(`${m.name} was bought by a bigger company at ${Math.round(m.total * 100)}% ${m.total >= 0 ? "more" : "less"} than its old price.`);
+      else if (m.event === "bust") events.push(`${m.name} couldn't pay its lenders and went bankrupt.`);
+      else if (m.event && own) events.push(`${m.name} ${m.event}. Nobody saw it coming.`);
+    }
     if (g.fund) runFund(g, now, moves, recap, events);
     else {
       let gain = 0;
-      moves.forEach((m, i) => {
-        const value = worth[i]; if (!(value > 0)) return;
-        if (m.bad) events.push(`${m.name} ${m.bad}. Nobody saw it coming.`);
-        recap.stocks.push({ ...m, value });
-        remember(g, m.name, 1, m.total, value * m.total);
-        gain += value * m.total;
-        for (const k of ["economy", "clues", "luck"]) g.why[k] += value * m[k];
-      });
-      if (inStocks > 0 && inStocks >= RULES.recordShare * before) {   // a token holding doesn't count
-        g.record.turns++; g.record.you *= 1 + gain / inStocks; g.record.market *= 1 + now.market;
+      for (const m of moves) {
+        if (!(m.value > 0)) continue;
+        remember(g, m.name, 1, m.total, m.value * m.total); g.hold[m.name] = m.value * (1 + m.total);
+        if (m.name !== BONDS) gain += m.value * m.total;
+        for (const k in g.why) g.why[k] += m.value * kind(m.parts, k);
       }
+      if (inStocks > 0 && inStocks >= RULES.recordShare * before) { g.record.turns++; g.record.last = [...g.record.last, [r4(gain / inStocks), now.market]].slice(-6); }
+    }
+    const econWas = g.econ, left = live(g, D);
+    for (const c of left) {   // bought or bankrupt: whatever it's worth comes back as cash
+      if (g.hold[c.name] !== undefined) { g.cash += g.hold[c.name]; delete g.hold[c.name]; delete g.paid[c.name]; }
+      if (g.fund) delete g.fund.bets[c.name];
     }
 
-    // Property
+    // ---- property ----
+    const rentUp = g.job === "agent" && focus === "rent" ? 1.12 : 1;
     for (const col of [5, 6, 7]) g.homeIndex[col] *= 1 + now.homes[col];
+    // Bigger buildings follow home prices less, and the economy and interest rates more
+    const bigMove = 0.75 * now.home - 0.012 * now.rateChange + 0.05 * (D.econ - econWas); g.bigIndex = (g.bigIndex || 1) * (1 + bigMove);
     for (const h of g.homes) {
-      const p = PLACES[h.place], change = now.homes[p.col] + 0.015 * bell(g);
-      const income = homeIncome(h);
+      const p = PLACES[h.place], change = p.big ? bigMove + 0.025 * bell(g) : now.homes[p.col] + 0.015 * bell(g), empty = rand(g) < RENTS[h.level || "fair"].empty * (rentUp > 1 ? 0.5 : 1) * (p.big && now.phase === 0 ? 2 : 1);
+      const full = homeIncome(h, rentUp), income = empty ? full - h.rent * RENTS[h.level || "fair"].rent * rentUp * (1 - RULES.upkeep) / 2 : full;
+      if (empty) events.push(`Your ${p.name.toLowerCase()} sat empty for three months.`);
       let repair = 0;
-      if (rand(g) < SHAPE[h.shape].repair) {
-        repair = h.value * (0.03 + 0.04 * rand(g));
-        events.push(`Your ${p.name.toLowerCase()} needed ${money(repair)} of repairs.`);
-        if (h.shape === "Rough" && rand(g) < 0.5) h.shape = "Dated";
-      }
-      h.value *= 1 + change;
-      h.rent *= 1 + now.inflation;
-      g.cash += income - repair;
+      if (rand(g) < SHAPE[h.shape].repair * (rentUp > 1 ? 0.5 : 1)) { repair = h.value * (0.03 + 0.04 * rand(g)); events.push(`Your ${p.name.toLowerCase()} needed ${money(repair)} of repairs.`); if (h.shape === "Rough" && rand(g) < 0.5) h.shape = "Dated"; }
+      h.value *= 1 + change; h.rent *= 1 + now.inflation; g.cash += income - repair;
       recap.homes.push({ name: p.name, change, income, repair });
       if (h.selling) {
-        const cash = h.value * (1 - (job.insider ? RULES.sellFee / 2 : RULES.sellFee)) - h.loan;
-        g.cash += cash; h.gone = true;
+        const cash = h.value * (1 - (job.insider ? RULES.sellFee / 2 : RULES.sellFee)) - h.loan; g.cash += cash; h.gone = true;
         events.push(`Your ${p.name.toLowerCase()} sold for ${money(h.value)}. After the loan and fees, ${cash >= 0 ? "you kept " + money(cash) : "you still owed " + money(-cash)}.`);
       }
     }
     g.homes = g.homes.filter((h) => !h.gone);
-    g.costs *= 1 + now.inflation;
-    g.pay *= 1 + now.inflation + RULES.raise;
+    g.costs *= 1 + now.inflation; g.pay *= 1 + now.inflation + RULES.raise;
 
-    // Out of cash: stocks first, then your money in the fund, then property in a rush, then the credit card
+    // ---- out of cash: stocks first, then your money in the fund, then shops, then property in a rush, then the credit card ----
     if (g.cash < 0 && stockValue(g) > 0) {
       const need = Math.min(-g.cash, stockValue(g)), part = need / stockValue(g);
-      g.companies.forEach((c, i) => { if (g.shares[i]) sellStock(g, i, g.shares[i] * c.price * part); });
-      events.push(`You ran out of cash and had to sell ${money(need)} of stock.`);
+      for (const n of Object.keys(g.hold)) trade(g, n, -g.hold[n] * part);
+      events.push(`You ran out of cash and had to sell ${money(need)} of what you owned.`);
     }
-    if (g.cash < 0 && g.fund && g.fund.mine > 0) {
-      const need = Math.min(-g.cash, g.fund.mine);
-      g.cash += need; g.fund.mine -= need;
-      events.push(`You ran out of cash and had to take ${money(need)} of your own money out of the fund.`);
-    }
-    if (g.cash < -RULES.cardLimit && g.shop) {
-      g.cash += g.shop * SHOP.resale; g.shop = 0; g.pay = Math.min(g.pay, job.pay * g.costs / RULES.costs);
-      events.push("You ran out of cash and had to sell everything you put into your shop.");
-    }
-    while (g.cash < -RULES.cardLimit && g.homes.length) {
-      const h = g.homes.shift(), cash = h.value * (1 - RULES.rushFee) - h.loan;
-      g.cash += cash;
-      events.push(`You ran out of cash and had to sell your ${PLACES[h.place].name.toLowerCase()} in a rush.`);
-    }
+    if (g.cash < 0 && g.fund && g.fund.mine > 0) { const need = Math.min(-g.cash, g.fund.mine); g.cash += need; g.fund.mine -= need; events.push(`You ran out of cash and had to take ${money(need)} of your own money out of the fund.`); }
+    if (g.cash < -RULES.cardLimit && g.shop && g.shop.n > 1) { g.cash += (g.shop.n - 1) * shopCost(g) * 0.7; g.shop.n = 1; events.push("You ran out of cash and had to close every shop but the first."); }
+    while (g.cash < -RULES.cardLimit && g.homes.length) { const h = g.homes.shift(); g.cash += h.value * (1 - RULES.rushFee) - h.loan; events.push(`You ran out of cash and had to sell your ${PLACES[h.place].name.toLowerCase()} in a rush.`); }
     if (g.cash < 0 && g.cash >= -RULES.cardLimit) events.push(`You owe ${money(-g.cash)} on a credit card at 20% a year.`);
 
     g.turn++;
     recap.after = netWorth(g);
-    g.path.push(recap.after);
-    const held = (m) => (g.fund ? m.bet : Math.round(m.value));
-    g.log.push({ t: g.turn - 1, did, fund: !!g.fund, market: now.market, d: Math.round(recap.after - before), events: [...events],
-      held: recap.moves.filter(held).map((m) => [m.name, held(m), +m.total.toFixed(4)]) });
-    notePrices(g);
+    recap.moves = moves.map((m) => ({ name: m.name, total: r4(m.total), parts: Object.fromEntries(Object.entries(m.parts).map(([k, v]) => [k, r4(v)])), value: Math.round(m.value), bet: m.bet, call: m.call }));
+    g.path.push(Math.round(recap.after));
+    g.log.push({ t: g.turn - 1, did, fund: !!g.fund, market: now.market, phase: now.phase, d: Math.round(recap.after - before), events: [...events],
+      held: recap.moves.filter((m) => (g.fund ? m.bet : m.value)).map((m) => [m.name, g.fund ? m.bet : m.value, m.total]) });
     g.recap = recap;
     if (g.cash < -RULES.cardLimit) g.over = "broke";
     else if (recap.after >= RULES.win) g.over = "billion";
     else if (g.turn >= RULES.turns) g.over = "retired";
-    if (!g.over) { swapCompanies(g); notePrices(g, true); newReports(g); newListings(g); }
-    g.then = picture(g);
+    if (!g.over) { for (const c of g.companies) c.fresh = false; replace(g, left); newListings(g); newClues(g); }
+    g.then = picture(g); g.homeLog = [];
+    if (g.auto && !g.over) autoFollow(g);
     return g;
   }
 
   function retire(g) { if (g.over) return false; g.over = "retired"; return true; }
   const age = (g, turn = g.turn) => RULES.startAge + turn / 2;
 
-  // One finished game, boiled down to what the stats page keeps
   function summary(g) {
     let picks = 0, right = 0;   // a pick is right if it beat the market that turn (or lagged it, when you bet against)
-    for (const l of g.log || []) for (const [, amount, moved] of l.held) { picks++; if (amount > 0 ? moved > l.market : moved < l.market) right++; }
+    for (const l of g.log || []) for (const [n, amount, moved] of l.held) { if (isWide(n)) continue; picks++; if (amount > 0 ? moved > l.market : moved < l.market) right++; }
     const call = (c) => c && { name: c.name, dollars: Math.round(c.dollars), moved: c.moved, bet: c.bet };
     return { id: g.seed + "-" + g.turn, job: g.job, how: g.over, age: age(g), worth: Math.round(netWorth(g)), opened: g.fund ? age(g, g.fund.opened) : null,
       fund: g.fund ? [+(g.fund.track * 100).toFixed(1), +(g.fund.index * 100).toFixed(1)] : null, picks, right, best: call(g.best), worst: call(g.worst) };
   }
-
-  // Which real years the player lived through, e.g. ["1995 to 1998"]
   function yearsLived(g) {
     const out = [];
-    for (let t = 0; t < g.turn; t++) {
-      const i = g.order[t], last = out[out.length - 1];
-      if (last && i === last[1] + 1) last[1] = i; else out.push([i, i]);
-    }
-    return out.map(([a, b]) => ({ from: HIST[a][0], to: HIST[b][0],
-      market: HIST.slice(a, b + 1).reduce((x, r) => x * (1 + r[2]), 1) - 1 }));
+    for (let t = 0; t < g.turn; t++) { const i = g.order[t + RULES.warmup], last = out[out.length - 1]; if (last && i === last[1] + 1) last[1] = i; else out.push([i, i]); }
+    return out.map(([a, b]) => ({ from: HIST[a][0], to: HIST[b][0], market: HIST.slice(a, b + 1).reduce((x, r) => x * (1 + r[2]), 1) - 1 }));
   }
   const money = (x) => (x < 0 ? "\u2212$" : "$") + Math.abs(Math.round(x)).toLocaleString("en-US");
 
-  return { summary, startLog, actions, RULES, JOBS, SHOP, growShop, retire, age, borrowRate, shuffleHistory, COMPANIES, DRIVERS, FEES, fundSize, raiseQuote, bets, setBet, moveMoney, NEWS, PLACES, SHAPE, HIST, newGame, buyStock, sellStock, buyHome, listHome, homeCost, homeBlock, homeIncome,
-    endTurn, openFund, canOpen, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, edge, period, rateNow, mortgageRate, savingsRate, yearsLived, money };
+  return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, endTurn, openFund, canOpen, retire,
+    choices, setFocus, setCover, coverage, forecast, rumors, shopProfit, shopCost, shopWorth, openShop, sellShops, fixHome, fixCost, RENTS, setRent, borrow, cashOut, cutRate, cutCost, canCut, downPay, hire, payroll, teamCost,
+    trade, setWeight, weight, clearAll, evenOut, investCash, followCalls, setAuto, investable, limit, isWide, bets, fundSize, raiseQuote, moveMoney,
+    buyHome, listHome, homeCost, homeBlock, homeIncome, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, normal, cover, levelOf, longRun, byName, period, phaseOf, bondReturn,
+    rateNow, mortgageRate, borrowRate, savingsRate, shuffleHistory, summary, actions, yearsLived, age, money };
 })();
 if (typeof module !== "undefined") module.exports = Engine;

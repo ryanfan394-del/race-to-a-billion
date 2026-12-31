@@ -1,0 +1,487 @@
+// Everything you see. The rules are in engine.js.
+{
+const E = Engine, $ = E.money, app = document.getElementById("app"), nav = document.querySelector(".site nav"), KEY = "race-to-a-billion", STATS = KEY + "-stats", SEEN = KEY + "-seen", ROLE = Object.keys(ROLES);
+let g = null, undo = [], asking = false, fees = null, tab = "invest", side = null, looking = null, turnPicked = null, role = "owner", rolling = null, lastSide = null;
+// side = what the panel shows: null for the last six months, or "co:name", "ind:key", "eco", "rev". looking = the history page.
+const still = () => matchMedia("(prefers-reduced-motion:reduce)").matches, narrow = () => innerWidth <= 1080;
+const store = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const load = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const games = () => load(STATS) || [];
+
+// ---------- words and numbers ----------
+const minus = "\u2212";
+const pct = (x, d = 0) => { const n = Math.abs(x * 100).toFixed(d); return (+n === 0 ? "" : x > 0 ? "+" : minus) + n + "%"; };
+const plain = (x, d = 0) => (x < 0 && +(x * 100).toFixed(d) !== 0 ? minus : "") + Math.abs(x * 100).toFixed(d) + "%";
+const tone = (x) => (x > 0.0005 ? "up" : x < -0.0005 ? "down" : "");
+const col = (x, d) => `<span class="num ${tone(x)}">${pct(x, d)}</span>`;
+const short = (x) => { const a = Math.abs(x), s = x < 0 ? minus + "$" : "$"; return a >= 999.5e6 ? s + (a / 1e9).toFixed(2) + " billion" : a >= 1e6 ? s + (a / 1e6).toFixed(1) + " million" : $(x); };
+const tiny = (x) => { const a = Math.abs(x), s = x < 0 ? minus + "$" : "$"; return a >= 999.5e6 ? s + (a / 1e9).toFixed(2) + "B" : a >= 1e6 ? s + (a / 1e6).toFixed(1) + "M" : a >= 1e4 ? s + Math.round(a / 1e3) + "k" : $(x); };
+const plus = (x, f = short) => (x >= 0 ? "+" : "") + f(x);
+const ageText = (t) => `${Math.floor(E.age(g, t))}${t % 2 ? " and a half" : ""}`;
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const ind = (k) => E.INDUSTRIES[k];
+
+const lower = (s) => (/^Fed /.test(s) ? s : s.replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())), aRole = (k) => `${/^[AEIOU]/.test(E.JOBS[k].name) ? "an" : "a"} ${lower(E.JOBS[k].name)}`;
+
+// ---------- logo: a one and nine zeros ----------
+const logo = () => `<svg viewBox="0 0 44 30" aria-hidden="true"><path d="M1 8.2 8.4 2h4v26H6.6V9L1 13.2z" fill="#fff"/>${[...ROLE.map((k) => ROLES[k].bright), "#fff"].map((c, i) => `<circle cx="${20.5 + (i % 3) * 9.6}" cy="${5.6 + Math.floor(i / 3) * 9.4}" r="3.7" fill="${c}"/>`).join("")}</svg>`;
+
+// ---------- drawings ----------
+// The rules only decide where a price is every six months. Between those points the charts show a path:
+// the market and interest rates use the real months, and each stock adds its own wobble on top of the market's.
+const dice = (text) => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return () => { h = (h + 0x6d2b79f5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+function wander(key, n, size) {   // n steps that start and end at zero
+  const r = dice(key), w = [0]; for (let i = 1; i <= n; i++) w.push(w[i - 1] + (r() + r() + r() - 1.5) * 2); const end = w[n]; return w.map((v, i) => (v - end * i / n) * size / Math.sqrt(n));
+}
+const month = (t, kind) => MONTHS[E.period(g, t).i][kind], between = (list, f) => { const k = f * 6, a = Math.floor(k), at = (i) => (i <= 0 || i >= 6 ? 0 : list[i - 1]); return at(a) + (at(a + 1) - at(a)) * (k - a); };
+// v = one value every six months, from = the turn of the first one. shape(t, f) = how far off the straight line to be, f of the way through turn t
+function weave(v, from, steps, shape, logs = true) {
+  const out = [];
+  for (let i = 0; i < v.length - 1; i++) { const L = logs && v[i] > 0 && v[i + 1] > 0, a = L ? Math.log(v[i]) : v[i], b = L ? Math.log(v[i + 1]) : v[i + 1], off = shape(from + i, steps); for (let k = 0; k < steps; k++) { const y = a + (b - a) * k / steps + off[k] * (L || !logs ? 1 : Math.abs(v[i]) + Math.abs(b - a)); out.push([i + k / steps, L ? Math.exp(y) : y]); } }
+  out.push([v.length - 1, v[v.length - 1]]); return out;
+}
+const stepsFor = (n, W) => [24, 12, 6, 3].find((k) => n * k <= W * 1.1) || 2;
+const marketShape = (t, n) => Array.from({ length: n + 1 }, (_, k) => between(month(t, 0), k / n) / 1000);
+function wealthPath(path, W) {   // your wealth rides the market as much as you were in it
+  return weave(path, 0, Math.min(12, stepsFor(path.length, W)), (t, n) => { const l = g?.log?.[t], sum = l ? l.held.reduce((a, h) => a + Math.abs(h[1]), 0) : 0, net = l ? l.held.reduce((a, h) => a + h[1], 0) : 0, k = l?.fund ? 1 : 1 / Math.max(1, path[t]), m = marketShape(t, n), w = wander("me" + g?.seed + t, n, 0.003 + 0.06 * Math.min(1.2, sum * k)); return m.map((x, i) => x * Math.max(-0.5, Math.min(1, net * k)) * 0.8 + w[i]); });
+}
+const pathText = (P, x, y) => P.map(([i, v]) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+function drawWealth(el, path, { dark = true, mark = null, axis = false } = {}) {
+  const W = el.clientWidth, H = el.clientHeight; if (!W) return;
+  const ink = dark ? "#fff" : "var(--ink)", line = dark ? "var(--bright)" : "var(--accent)", ground = dark ? "var(--deep)" : "#fff", P = wealthPath(path, W), top = Math.max(...P.map((p) => p[1])), log = top > 4e5, L = (v) => (log ? Math.log10(Math.max(v, 5e3)) : v), left = axis ? 54 : 0, right = 10, under = axis ? 28 : 4;
+  const goal = log ? [1e6, 1e7, 1e8, 1e9].find((k) => k > top) || 1e9 : E.RULES.goal, over = top > goal, hi = log ? Math.max(L(goal), L(top)) + 0.02 : (axis ? top : Math.max(goal, top)) * 1.02, lo = log ? Math.min(4, L(Math.max(5e3, Math.min(...path)))) : Math.min(0, ...P.map((p) => p[1]));
+  const n = Math.max(path.length - 1, axis ? 8 : 10), x = (i) => left + i / n * (W - left - right), y = (v) => H - under - (L(v) - lo) / (hi - lo) * (H - under - 24), name = (v) => (v >= 1e9 ? "$1B" : v >= 1e6 ? `$${v / 1e6}M` : v ? `$${v / 1e3}k` : "$0");
+  const gap = [5e3, 1e4, 2e4, 5e4, 1e5].find((k) => top / k <= 4.5) || 1e5, lines = axis ? (log ? [1e4, 1e5, 1e6, 1e7, 1e8, 1e9].filter((v) => v <= Math.max(goal, top)) : Array.from({ length: Math.floor(top / gap) + 1 }, (_, i) => i * gap)) : over ? [] : [goal], pts = pathText(P, x, y), lx = x(path.length - 1), ly = y(path[path.length - 1]);
+  el.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  // The goal's name sits at the left, where the line always starts low
+  el.innerHTML = `<defs><linearGradient id="fade" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${line}" stop-opacity=".3"/><stop offset="1" stop-color="${line}" stop-opacity="0"/></linearGradient></defs>`
+    + lines.map((v) => `<line x1="${left}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="${ink}" stroke-opacity="${dark ? 0.24 : 0.1}" ${axis ? "" : 'stroke-dasharray="2 5"'}/><text x="${axis ? left - 8 : 0}" y="${axis ? y(v) + 4 : y(v) - 8}" text-anchor="${axis ? "end" : "start"}" fill="${ink}" fill-opacity="${dark ? 0.82 : 0.68}" font-size="13">${axis || log ? name(v) : "$100k opens your fund"}</text>`).join("")
+    + `<polygon points="${left},${H - under} ${pts} ${lx},${H - under}" fill="url(#fade)"/><polyline points="${pts}" fill="none" stroke="${line}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`
+    + (mark === null ? `<circle cx="${lx}" cy="${ly}" r="5" fill="${line}" stroke="${ground}" stroke-width="2"/>` : "")
+    + (axis ? Array.from({ length: Math.floor(n / 2) + 1 }, (_, i) => i * 2).filter((i) => i % (2 * Math.ceil(n / 2 / Math.max(2, W / 110))) === 0 && x(i) < W - 12).map((i) => `<text x="${x(i)}" y="${H - 7}" text-anchor="${i ? "middle" : "start"}" fill="${ink}" fill-opacity=".68" font-size="13">${i ? "" : "Age "}${22 + i / 2}</text>`).join("") : "")
+    + (mark !== null ? `<line x1="${x(mark)}" x2="${x(mark)}" y1="14" y2="${H - 28}" stroke="${ink}" stroke-opacity=".4"/><circle cx="${x(mark)}" cy="${y(path[Math.min(mark, path.length - 1)])}" r="6" fill="${line}" stroke="${ground}" stroke-width="2"/>` : "");
+  el.at = (px) => Math.max(0, Math.min(path.length - 1, Math.round((px - left) / (W - left - right) * n)));
+}
+// A price, with a dot wherever you bought or sold. The scale has its own strip on the right, so nothing sits on the line.
+function drawPrice(el, name) {
+  const c = E.byName(g, name), wide = E.isWide(name), V = wide ? (name === E.INDEX ? g.index : g.bonds) : c?.prices;
+  if (!V || V.length < 2) { el.style.height = "30px"; el.innerHTML = `<text x="0" y="18" font-size="14" fill="var(--soft)">It just joined the market, so there's no history yet.</text>`; return; }
+  const W = el.clientWidth, H = el.clientHeight, from = wide ? -E.RULES.warmup : c.since, steps = stepsFor(V.length, W), P = weave(V, from, name === E.INDEX ? 6 : Math.min(24, steps), name === E.INDEX ? marketShape : name === E.BONDS ? (t, n) => Array.from({ length: n + 1 }, (_, k) => -0.065 * between(month(t, 1), k / n) / 100) : (t, n) => { const m = marketShape(t, n), w = wander(name + g.seed + t, n, c.luck * 1.15); return m.map((x, i) => x * Math.min(1.5, c.beta) + w[i]); });
+  const all = P.map((p) => p[1]), lo = Math.min(...all), hi = Math.max(...all), R = 46, base = H - 24, x = (i) => i / (V.length - 1) * (W - R - 6) + 2, y = (v) => base - 6 - (v - lo) / (hi - lo || 1) * (base - 18), i0 = -from, fmt = (v) => "$" + (v >= 10 ? Math.round(v) : v.toFixed(1)), pts = pathText(P, x, y), up = V[V.length - 1] >= V[Math.max(0, V.length - 2)], color = up ? "var(--up)" : "var(--down)";
+  let s = `<defs><linearGradient id="pf" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".16"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>` + [hi, (hi + lo) / 2, lo].map((v) => `<line x1="0" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--ink)" stroke-opacity=".08"/><text x="${W}" y="${y(v) + 4}" text-anchor="end" font-size="13" fill="var(--soft)">${fmt(v)}</text>`).join("");
+  s += `<polygon points="${x(0)},${base} ${pts} ${x(V.length - 1)},${base}" fill="url(#pf)"/><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const startAge = i0 > 0 && i0 < V.length - 1 && x(i0) < W - R - 70; if (startAge) s += `<line x1="${x(i0)}" x2="${x(i0)}" y1="10" y2="${base}" stroke="var(--ink)" stroke-opacity=".25" stroke-dasharray="2 4"/><text x="${Math.max(24, x(i0))}" y="${H - 5}" text-anchor="middle" font-size="13" fill="var(--soft)">Age 22</text>`;
+  s += `<text x="${W - R}" y="${H - 5}" text-anchor="end" font-size="13" fill="var(--soft)">Now</text>`;
+  for (const [t, did] of [...g.log.map((l) => [l.t, l.did]), [g.turn, E.actions(g)]]) for (const a of did) { if (a.n !== name || !["buy", "sell", "bet"].includes(a.k)) continue; const i = t - from; if (i < 0 || i >= V.length) continue; const more = a.k === "buy" || a.to > a.from; s += `<circle cx="${x(i)}" cy="${y(V[i])}" r="4" fill="${more ? "var(--accent)" : "#fff"}" stroke="${more ? "#fff" : "var(--accent)"}" stroke-width="1.8"/>`; }
+  el.setAttribute("viewBox", `0 0 ${W} ${H}`); el.innerHTML = s;
+}
+// A line against a normal level. P = [position, value] pairs. The level's name sits in its own strip on the right.
+function drawLine(el, P, base, text = "") {
+  const W = el.clientWidth, H = el.clientHeight, R = text ? 58 : 6, vals = P.map((p) => p[1]), all = base === null ? vals : [...vals, base], lo = Math.min(...all), hi = Math.max(...all), n = P[P.length - 1][0] || 1, x = (i) => 2 + i / n * (W - R - 4), y = (a) => H - 6 - (a - lo) / (hi - lo || 1) * (H - 14), pts = pathText(P, x, y), b = base === null ? H : y(base), last = P[P.length - 1];
+  el.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  el.innerHTML = `<polygon points="${x(0)},${b} ${pts} ${x(n)},${b}" fill="var(--accent)" fill-opacity=".12"/>${base === null ? "" : `<line x1="0" x2="${W - R}" y1="${b}" y2="${b}" stroke="var(--ink)" stroke-opacity=".35" stroke-dasharray="2 4"/><text x="${W}" y="${b + 4}" text-anchor="end" font-size="13" fill="var(--soft)">${text}</text>`}<polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/><circle cx="${x(last[0])}" cy="${y(last[1])}" r="4" fill="var(--accent)"/>`;
+}
+function drawBars(el, v) {   // one bar every six months, up or down from zero
+  const W = el.clientWidth, H = el.clientHeight, lo = Math.min(0, ...v), hi = Math.max(0, ...v), y = (a) => H - 2 - (a - lo) / (hi - lo || 1) * (H - 4), w = W / v.length;
+  el.setAttribute("viewBox", `0 0 ${W} ${H}`); el.innerHTML = v.map((a, i) => `<rect x="${i * w + 1.5}" y="${Math.min(y(a), y(0))}" width="${w - 3}" height="${Math.max(2, Math.abs(y(a) - y(0)))}" rx="2" fill="var(--accent)" fill-opacity="${i === v.length - 1 ? 1 : 0.34}"/>`).join("");
+}
+// Industry profits, by quarter, with the bumps a real industry has
+const cyclePath = (k, n) => { const all = g.sectors[k].past, v = all.slice(-n), from = all.length - v.length, amp = ind(k).cycles.reduce((a, c) => a + c[1], 0), r = v.map((a, i) => (i === v.length - 1 ? a : a * Math.exp((dice(k + g.seed + (from + i))() - 0.5) * amp * 0.5))); return weave(r, from, 4, (t, s) => wander(k + g.seed + "q" + t, s, 0.02 + amp * 0.13)); };
+
+// ---------- front page: a live race between the eight roles, played by the real game ----------
+let racing = 0;
+function home() {
+  const on = g && !g.over;
+  app.innerHTML = `<div class="hero stage"><div><h1>Race to a billion</h1><p>You're 22 with $10,000 and a job. Read the market, open your own hedge fund, and get to $1 billion before you turn ${E.age(g || {}, E.RULES.turns)}.</p><button class="btn white big" data-act="${on ? "game" : "roles"}">${on ? "Keep playing" : "Start here"}</button></div>
+  <div class="race"><div class="head"><b class="clock">Age 22</b><span>First to $1 billion</span></div><div class="lanes" role="group" aria-label="The race between the eight roles. Pick one to start.">${ROLE.map((k) => `<button class="lane" data-role="${k}" style="--c:${ROLES[k].bright}"><span>${E.JOBS[k].name}<b class="amt">$10,000</b></span><div class="bar"><i></i></div></button>`).join("")}</div></div></div>`;
+  const me = ++racing, lanes = [...app.querySelectorAll(".lane")], clock = app.querySelector(".clock"), TURN = 210; let from, runs, order = "", lead = null;
+  const at = (v) => 0.03 + 0.97 * Math.max(0, Math.min(1, (Math.log10(Math.max(v, 1e4)) - 4) / 5));
+  const fresh = () => { const seed = Math.floor(Math.random() * 2 ** 30); runs = ROLE.map((k, i) => Race.play(seed + i * 7919, k)); lanes.forEach((l) => l.classList.remove("won")); from = performance.now(); };
+  const show = (t) => {
+    const i = Math.floor(t), f = t - i, now = runs.map((r, k) => {
+      const last = r.path.length - 1, a = r.path[Math.min(i, last)], b = r.path[Math.min(i + 1, last)], v = a + (b - a) * f, L = lanes[k], won = r.won !== null && i >= r.won, text = v < 0 && i >= last ? "Broke" : won ? "" : tiny(v), amt = L.querySelector(".amt");
+      L.querySelector("i").style.transform = `translateX(${((at(a) + (at(b) - at(a)) * f - 1) * 100).toFixed(2)}%)`; if (amt.textContent !== text) amt.textContent = text; if (won) L.classList.add("won"); return won ? 1e12 - r.won : v; });
+    const rank = now.map((v, k) => [v, k]).sort((a, b) => b[0] - a[0]).map((r) => r[1]), key = rank.join();
+    if (f < 0.15 && key !== order) { order = key; rank.forEach((k, p) => { lanes[k].style.transform = `translateY(${p * 100}%)`; }); }
+    if (f < 0.15 && i > 3 && rank[0] !== lead) { lead = rank[0]; paint(ROLE[lead]); }
+    const first = runs[rank[0]], c = `Age ${Math.min(E.age({}, E.RULES.turns), 22 + Math.floor(i / 2))}${first.won !== null && i >= first.won ? `. ${E.JOBS[first.job].name} wins at ${Math.floor(22 + first.won / 2)}` : ""}`; if (clock.textContent !== c) clock.textContent = c;
+  };
+  setTimeout(() => {
+    if (me !== racing) return; fresh(); show(0);
+    if (still()) return show(E.RULES.turns);
+    const tick = (now) => { if (me !== racing || !clock.isConnected) return; const t = Math.max(0, (now - from) / TURN), end = Math.max(...runs.map((r) => r.path.length - 1)); show(Math.min(t, end)); if (t > end + 24) { fresh(); order = ""; } requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, 60);
+}
+function roles() {
+  const J = E.JOBS[role], R = ROLES[role];
+  app.innerHTML = `<div class="pick stage"><div class="who" aria-live="polite"><h1>${J.name}</h1><p class="line">${R.line}</p><div class="go"><button class="btn white big" data-act="start">Start as ${aRole(role)}</button><p>${$(J.pay)} every six months. Living costs ${$(J.costs || E.RULES.costs)}.<br>${J.layoff ? `${Math.round(J.layoff * 100)}% chance of a layoff in a crash.` : "You can't be laid off."}</p></div>
+  <ul class="brief3"><li><b>You do</b>${R.short[0]}</li><li><b>You get</b>${R.short[1]}</li><li><b>The catch</b>${R.short[2]}</li></ul>
+  <details class="dark" id="about"><summary>More about this role</summary><dl><div><dt>Your job</dt><dd>${R.now}</dd></div><div><dt>How it helps you invest</dt><dd>${R.edge}</dd></div><div><dt>Once you run a fund</dt><dd>${R.later}</dd></div><div><dt>The catch</dt><dd>${R.catch}</dd></div></dl></details></div>
+  <div class="roles" role="group" aria-label="Roles">${ROLE.map((k) => `<button class="rolebtn" data-role="${k}" aria-current="${k === role}" style="--c:${ROLES[k].bright};--k:${ROLES[k].accent}"><i></i><span><b>${E.JOBS[k].name}</b><small>${ROLES[k].line}</small></span></button>`).join("")}</div></div>`;
+}
+// ---------- the game: what stands out about a company ----------
+// Everything on the detail page, boiled down to the few things worth knowing. The strongest one shows on the row.
+function standouts(c) {
+  const norm = E.normal(g, c), pct1 = Math.abs((Math.exp(norm) - 1) * 100).toFixed(0), pe = E.pe(c), value = Math.log((8 + 1.2 * Math.max(-2, c.expect)) / pe) + norm, cov = E.cover(g, c), out = [], add = (s, short, why) => out.push({ s, short, why });
+  const call = g.calls[c.name]; if (call) add(9, call.up ? "Should beat the market" : "Should lag the market", `${call.who === "you" ? "Your own view" : "Your research"} says so. It's right about ${Math.round(call.right * 10)} times in 10.`), out[0].tone = call.up ? "up" : "down";
+  if (E.rumors(g)?.includes(c.name)) add(10, "May be bought soon", "You heard a rumor. About half of them come true, and the price usually jumps a quarter or more.");
+  if (cov < 2.2) add(4 - cov, cov < 1.3 ? "May not pay its lenders" : "Deep in debt", `Its profits cover its interest ${cov.toFixed(1)} times. In a bad stretch, it could go bankrupt.`);
+  if (norm > 0.22) add(norm * 2.6, "Profits near a peak", `They're ${pct1}% above a normal year. Good times don't last, so its P/E looks lower than it should.`);
+  if (norm < -0.18) add(-norm * 2.6, "Profits near a low", `They're ${pct1}% below a normal year. Bad times don't last, so its P/E looks higher than it should.`);
+  if (Math.abs(value) > 0.22) add(Math.abs(value) * 1.7, value > 0 ? "Looks cheap" : "Looks expensive", `You pay $${pe.toFixed(0)} for each $1 of yearly profit, and people expect ${c.expect > 0 ? `${c.expect}% growth` : c.expect < 0 ? `profits to shrink ${-c.expect}%` : "no growth"}.`);
+  if (c.insiders !== "Quiet") add(0.95, `Executives are ${c.insiders.toLowerCase()}`, c.insiders === "Buying" ? "The people who run it are putting in their own money. That's right more often than not." : "The people who run it are cashing out. Sometimes they just need the money.");
+  if (!c.fresh && Math.abs(c.beat) > 0.02) add(Math.abs(c.beat) * 26, c.beat > 0 ? "Just beat forecasts" : "Just missed forecasts", `It earned ${Math.abs(c.beat * 100).toFixed(1)}% ${c.beat > 0 ? "more" : "less"} than people expected. That often happens twice in a row.`);
+  if (c.crowd > 0.6) add(c.crowd * 1.15, "Everyone loves it", "Loved stocks fall hard when something goes wrong.");
+  if (c.crowd < -0.6) add(-c.crowd * 1.15, "Everyone avoids it", "It can jump on small good news, because nobody expects any.");
+  if (c.expect >= 17) add(0.8, "Growing fast", `People expect ${c.expect}% growth in the next year, so it has a lot to live up to.`);
+  if (c.expect < 0) add(0.8, "Shrinking", `People expect its profits to fall ${-c.expect}% in the next year.`);
+  return out.sort((a, b) => b.s - a.s);
+}
+const past = (n, f) => { const k = Math.min(n, g.turn + E.RULES.warmup); return Array.from({ length: k }, (_, i) => f(E.period(g, g.turn - k + i))); }; const year = (p) => (1 + p.inflation) ** 2 - 1, PHASE = { shrinking: "Shrinking", recovering: "Recovering", growing: "Growing", slowing: "Slowing" };
+function economy() {
+  const a = E.period(g, g.turn - 1), b = E.period(g, g.turn - 2), rate = E.rateNow(g), way = (x, y, gap) => (x > y + gap ? "rising" : x < y - gap ? "falling" : "steady");
+  return { a, b, rate, phase: PHASE[E.PHASES[a.phase]], rates: way(rate, a.rate, 0.15), inf: way(year(a), year(b), 0.004) };
+}
+const ECO = { Shrinking: "shrinking", Recovering: "recovering", Growing: "growing", Slowing: "slowing down" };
+const ecoLine = () => `<button class="eco" data-side="eco">The economy is ${ECO[economy().phase]}<span aria-hidden="true">\u203a</span></button>`;
+
+// ---------- the game: one control for every position ----------
+const holdings = () => (g.fund ? Object.entries(g.fund.bets) : Object.entries(g.hold)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+const amount = (n, w = E.weight(g, n)) => (g.fund ? (Math.abs(w) < 0.005 ? "No bet" : `${Math.round(Math.abs(w) * 100)}% ${w > 0 ? "for" : "against"}`) : w * E.investable(g) < 1 ? "$0" : `${tiny(w * E.investable(g))} <em>${Math.round(w * 100)}%</em>`);
+const fill = (w, max) => (g.fund ? `--a:${50 + Math.min(0, w / max) * 50}%;--b:${50 + Math.max(0, w / max) * 50}%` : `--a:0%;--b:${Math.min(100, w * 100)}%`), pillClass = (w) => `pill ${Math.abs(w) < 0.004 ? "none" : w < 0 ? "vs" : ""}`;
+const PRE = () => (g.fund ? [-0.4, -0.2, 0, 0.2, 0.4] : [0, 0.1, 0.25, 0.5, 1]), preName = (w, n) => (g.fund ? (w === 0 ? "None" : `${Math.abs(w * (E.isWide(n) ? 2.5 : 1) * 100)}%`) : w === 0 ? "None" : w === 1 ? "All cash" : w * 100 + "%");
+function presets(n) {   // jump straight to an amount
+  const now = E.weight(g, n), k = g.fund && E.isWide(n) ? 2.5 : 1;
+  return `<div class="pre" role="group" aria-label="Set ${n}">${g.fund ? '<small>Against</small>' : ""}${PRE().map((w) => { const v = Math.round(w * k * 100) / 100, on = w === 1 ? g.cash < 1 && now > 0.5 : Math.abs(now - v) < 0.006, no = !g.fund && v > now + 0.006 && g.cash < 1; return `<button data-set="${v}" data-n="${n}" aria-pressed="${on}" ${no ? "disabled" : ""}>${preName(w, n)}</button>`; }).join("")}${g.fund ? '<small>For</small>' : ""}</div>`;
+}
+function control(n) {
+  const w = E.weight(g, n), max = g.fund ? E.limit(n) : 1, more = g.fund ? w < max - 0.004 && (w < 0 || E.bets(g).total < E.RULES.maxTotal - 0.004) : g.cash >= 1, less = g.fund ? w > -max + 0.004 && (w > 0 || E.bets(g).total < E.RULES.maxTotal - 0.004) : (g.hold[n] || 0) > 0;
+  return `<div class="ctl"><button data-step="-0.05" data-n="${n}" ${less ? "" : "disabled"} aria-label="${g.fund ? "Bet less on, or against," : "Sell some"} ${n}">${minus}</button><div class="${pillClass(w)}" data-pill="${n}" style="${fill(w, max)}"><span>${amount(n)}</span><input type="range" data-n="${n}" min="${g.fund ? -max * 100 : 0}" max="${max * 100}" step="1" value="${Math.round(w * 100)}" aria-label="${n}: share of your ${g.fund ? "fund" : "money"}" aria-valuetext="${amount(n).replace(/<[^>]+>/g, "")}"></div><button data-step="0.05" data-n="${n}" ${more ? "" : "disabled"} aria-label="${g.fund ? "Bet more on" : "Buy some"} ${n}">+</button></div>`;
+}
+// A row says what it is, how it did, and how much you have. Everything else is one tap away.
+const cell = (n, mv, does, tone2 = "") => `<div class="co ${side === "co:" + n ? "sel" : ""}" data-key="${n}"><div class="hd"><button class="nm" data-side="co:${n}">${n}</button><span class="mv">${mv}</span></div><span class="clue ${tone2}">${does}</span>${control(n)}${sizing === n ? presets(n) : ""}</div>`;
+function coCell(c) { const s = standouts(c)[0], say = s && s.s >= 9 ? s : null; return cell(c.name, c.last === undefined || c.fresh ? '<span class="soft">New</span>' : col(c.last), say ? say.short.replace(" the market", " market") : c.does, say?.tone); }
+const are = (d) => (/s$/.test(d) ? "are" : "is"), supply = { Short: "few", "Too much coming": "too many", Balanced: "some" };
+const cycleLine = (k) => { const s = g.sectors[k], I = ind(k); return `${cap(I.demand)} ${are(I.demand)} ${s.demand.toLowerCase()}, with ${supply[s.supply]} ${I.supply}`; };
+
+// ---------- the game: invest tab ----------
+const WHAT = {   // what each choice does, in one breath. What it pays is worked out separately.
+  fair: () => "Your customers stay.", low: () => "Customers come and stay, so you earn more later.", high: () => "More money now, but customers leave.",
+  safe: () => "A small bonus, almost guaranteed.", big: () => "A $26,000 bonus if it works. About 4 in 10 do.", listen: () => "No bonus, but you hear which companies may get bought.",
+  loans: () => "Borrowing costs your fund less.", economy: () => "Know if the market is headed up or down, 9 times in 10.", rates: () => "Know where interest rates are headed, 9 times in 10.", inflation: () => "Know where inflation is headed, 9 times in 10.",
+  sell: () => "Commission on top of your pay.", meet: () => "Less pay now, but a bigger fund later.", raise: () => "About 5% more money comes into your fund.", calm: () => "Half as many investors leave after a bad stretch.",
+  show: () => "Commission on top of your pay.", scout: () => "Buildings cost you 7% less.", rent: () => "12% more rent, and fewer repairs.",
+  hospital: () => "Just your pay.", extra: () => "The most pay.", trials: () => "Less pay, but you get picks on biotech and health stocks.", clinic: () => "Some steady pay.",
+  classes: () => "A bit more pay.", mentor: () => `Every 4 students become a free researcher later. You have ${g.students}.` };
+const nice = (x) => $(Math.round(x / 500) * 500);
+function pays(f) {   // about what a choice would pay this turn
+  const up = g.costs / (E.JOBS[g.job].costs || E.RULES.costs), p = g.pay;
+  if (g.job === "owner") return g.shop ? `About ${nice(E.shopProfit({ ...g, focus: f }))}` : "";
+  if (g.fund) return f === "clinic" ? `About ${nice(p * E.JOBS.doctor.parttime)}` : f === "trials" ? "No pay" : "";
+  if (f === "big") return `${nice(p)}, or ${nice(p + 26000 * up)}`;
+  return `About ${nice(({ safe: p + 4500 * up, sell: p + 5500 * up, meet: p - 1500 * up, show: p + 5000 * up, extra: p * 1.25, trials: p * 0.9, classes: p + 2800 * up })[f] || p)}`;
+}
+const SHORT = { fair: "Charge normal prices", low: "Charge less", high: "Charge more", safe: "Do small deals", big: "Chase one huge deal", listen: "Hunt for rumors", loans: "Get cheaper loans", economy: "Study the economy", rates: "Study interest rates", inflation: "Study inflation", sell: "Close deals", meet: "Meet clients", raise: "Find investors", calm: "Calm investors", show: "Show homes", scout: "Hunt for bargains", rent: "Look after tenants", hospital: "Work normal hours", extra: "Take extra shifts", trials: "Read drug trials", clinic: "See patients", classes: "Teach extra classes", mentor: "Mentor students" };
+const co = (n) => `<button class="link" data-side="co:${n}">${n}</button>`;
+function known() {   // the one line your role tells you this turn
+  const f = E.forecast(g), r = E.rumors(g);
+  if (f) return `<b>Your forecast:</b> ${{ bad: "a bad stretch for the market", good: "a good stretch for the market", normal: "a normal stretch for the market" }[f.economy.say]}. Rates will ${f.rates.say}, and inflation will ${f.inflation.say}.`;
+  if (r?.length) return `<b>Rumor:</b> ${r.map(co).join(" and ")} may be bought soon.`;
+  if (g.job === "doctor" && !g.fund && g.turn < E.JOBS.doctor.training) return `You're in training for ${E.JOBS.doctor.training - g.turn} more ${E.JOBS.doctor.training - g.turn === 1 ? "turn" : "turns"}. Then your pay jumps 75%.`;
+  return "";
+}
+function shortcuts() {
+  const own = holdings().length, it = (act, t, on = true) => (on ? `<button data-act="${act}">${t}</button>` : "");
+  return `<div class="short"><button class="btn" data-act="menu" aria-expanded="${menu}" aria-label="Shortcuts"><span class="w">Shortcuts</span><span class="d" aria-hidden="true">\u2022\u2022\u2022</span></button>${menu ? `<div class="menu">${it("market", g.fund ? "Bet on the whole market" : "Put it all in the whole market")}${it("even", "Make them equal", own > 1)}${it("clear", g.fund ? "Clear all bets" : "Sell everything", own > 0)}</div>` : ""}</div>`;
+}
+function todo() {
+  const list = E.choices(g), up = g.companies.filter((c) => g.calls[c.name]?.up), spare = !g.fund && !g.auto && holdings().length && g.cash > Math.max(200, E.investable(g) * 0.01), info = known(), rows = [], add = (t, sub, b) => rows.push(`<li><div><b>${t}</b><span>${sub}</span></div>${b}</li>`);
+  if (list.length) { const p = pays(g.focus); add(`${g.fund ? "You" : "Your job"}: ${lower(SHORT[g.focus])}`, p || WHAT[g.focus](), `<button class="btn" data-tab="work">Change</button>`); }
+  if (info) rows.push(`<li><div><span class="ink">${info}</span></div></li>`);
+  const auto = `<button class="btn switch" role="switch" data-act="auto" aria-checked="${!!g.auto}"><i aria-hidden="true"></i>Auto-follow</button>`;
+  if (up.length) add(g.auto ? `Following ${up.length} ${up.length === 1 ? "pick" : "picks"} for you` : `${up.length} ${up.length === 1 ? "pick" : "picks"} this turn`, up.map((c, i) => `<span class="nw">${co(c.name)}${i < up.length - 1 ? "," : ""}</span>`).join(" "), g.auto ? auto : `<div class="btns"><button class="btn main" data-act="calls">Follow the picks</button>${auto}</div>`);
+  else if (g.auto) add("No picks this turn", E.coverage(g) || Object.keys(g.calls).length ? "Your research likes nothing right now" : "Hire a researcher to get picks", auto);
+  if (spare) add(`${short(g.cash)} to invest`, "Split it across what you own", `<button class="btn" data-act="cash">Invest it</button>`);
+  return rows.length ? `<ul class="todo">${rows.join("")}</ul>` : "";
+}
+function invest() {
+  const last = E.period(g, g.turn - 1);
+  return `${todo()}
+  <div class="grp"><span>Safer choices</span><div class="pair">${cell(E.INDEX, col(last.market), "Every company at once")}${cell(E.BONDS, col(E.bondReturn(last)), `Pays ${E.rateNow(g).toFixed(1)}% a year`)}</div></div>
+  ${Object.keys(g.sectors).map((k) => `<div class="grp"><button data-side="ind:${k}">${ind(k).name}<span aria-hidden="true">\u203a</span></button><div class="pair">${g.companies.filter((c) => c.ind === k).map(coCell).join("")}</div></div>`).join("")}`;
+}
+
+// ---------- the game: property tab ----------
+const cond = { Solid: "Rarely needs repairs", Dated: "Needs some repairs", Rough: "Needs a lot of repairs" }, RENT = { low: "Low rent keeps it full.", fair: "Sits empty about 1 time in 11.", high: "Sits empty about 1 time in 3." };
+function forSale(l) {
+  const p = E.PLACES[l.place], block = E.homeBlock(g, l), cost = E.homeCost(l), inc = l.value * p.rent / 2 * (1 - E.RULES.upkeep) - l.ask * (1 - E.downPay(l)) * E.mortgageRate(g) / 200, gap = Math.round((l.ask / l.value - 1) * 100);
+  return `<div class="tile" data-key="s${l.id}"><div class="r"><h3>${p.name}</h3><b>${tiny(l.ask)}</b></div><p>${p.where}. ${cond[l.shape]}. ${gap ? `Priced ${Math.abs(gap)}% ${gap < 0 ? "below" : "above"} its value.` : "Priced fairly."}</p><p>Earns <b class="${tone(inc)}">${plus(inc, tiny)}</b> every six months.</p>${block && block !== "short" ? `<p class="down">${block}</p>` : ""}<div class="btns"><button class="btn main" data-home="${l.id}" ${block ? "disabled" : ""}>${block === "short" ? "Needs" : "Buy with"} ${tiny(cost)} cash</button></div></div>`;
+}
+function owned(h) {
+  const p = E.PLACES[h.place], inc = E.homeIncome(h, g.job === "agent" && g.focus === "rent" ? 1.12 : 1), lv = h.level || "fair", out = E.cashOut(g, h), b = [];
+  if (h.shape !== "Solid") b.push(`<button class="btn" data-do="fixHome" data-id="${h.id}" ${g.cash < E.fixCost(h) ? "disabled" : ""}>Fix it up, ${tiny(E.fixCost(h))}</button>`);
+  if (!h.selling && out >= h.value * 0.04) b.push(`<button class="btn" data-do="borrow" data-id="${h.id}">Borrow ${tiny(out)} on it</button>`);
+  if (E.canCut(g, h)) b.push(`<button class="btn" data-do="cutRate" data-id="${h.id}" ${g.cash < E.cutCost(h) ? "disabled" : ""}>Cut loan rate to ${E.mortgageRate(g).toFixed(1)}%, ${tiny(E.cutCost(h))}</button>`);
+  b.push(`<button class="btn" data-do="listHome" data-id="${h.id}" aria-pressed="${h.selling}">${h.selling ? "Selling. Keep it instead" : "Sell"}</button>`);
+  return `<div class="tile on" data-key="h${h.id}"><div class="r"><h3>${p.name}</h3><b>${tiny(h.value)}</b></div><p>${tiny(h.value - h.loan)} is yours. ${cond[h.shape]}.</p><p>Earns <b class="${tone(inc)}">${plus(inc, tiny)}</b> every six months.</p><div class="seg" role="group" aria-label="Rent">${Object.entries(E.RENTS).map(([k, x]) => `<button data-rent="${k}" data-id="${h.id}" aria-pressed="${lv === k}">${x.name} rent</button>`).join("")}</div><p>${RENT[lv]}</p><div class="btns">${b.join("")}</div></div>`;
+}
+function property() {
+  const inc = g.homes.reduce((a, h) => a + E.homeIncome(h, g.job === "agent" && g.focus === "rent" ? 1.12 : 1), 0), part = Math.max(0, inc / g.costs), next = E.PLACES.find((p) => p.big && E.netWorth(g) < p.needs), eq = E.homeValue(g) - E.debt(g);
+  return `<div class="free"><div class="r"><h2>${part >= 1 ? "Your rent covers your whole life" : g.homes.length ? `Your rent covers ${Math.round(part * 100)}% of your living costs` : "Make rent cover your living costs"}</h2>${g.homes.length ? `<span>${short(eq)} is yours</span>` : ""}</div><div class="meter"><i style="width:${Math.min(100, part * 100)}%"></i></div><p class="soft">Rent keeps coming when stocks crash, and you can borrow against a building to invest more.${next ? ` ${next.name}s open up at ${short(next.needs)}.` : ""}</p></div>
+  ${g.homes.length ? `<div class="tiles">${g.homes.map(owned).join("")}</div>` : ""}<h2 class="sale">For sale</h2><div class="tiles">${g.listings.map(forSale).join("")}</div>`;
+}
+
+// ---------- the game: job or firm tab ----------
+function work() {
+  const J = E.JOBS[g.job], list = E.choices(g), k = E.coverage(g), f = g.fund, c = Math.max(0, g.cash), out = [];
+  if (list.length) out.push(`<h2>Pick one for the next six months</h2><p class="lead2">You keep doing it until you change it.</p><div class="pickone" role="radiogroup" aria-label="What to do for the next six months">${list.map(([x]) => { const on = g.focus === x, p = pays(x); return `<button role="radio" data-focus="${x}" aria-checked="${on}"><i aria-hidden="true"></i><span><b>${SHORT[x]}</b>${p ? `<strong>${p}</strong>` : ""}<small>${WHAT[x]()}</small></span><em>${on ? "Doing this" : "Pick this"}</em></button>`; }).join("")}</div>`);
+  if (g.job === "teacher" && f) out.push(`<p class="lead2">Your pension pays ${$(f.outside > 0 ? g.pay * J.pension : g.pay)} every six months.${g.students >= 4 ? ` Your old students cover ${Math.min(3, Math.floor(g.students / 4))} of your research industries for free.` : ""}</p>`);
+  if (g.shop) out.push(`<h2>Your ${g.shop.n > 1 ? g.shop.n + " shops" : "shop"}</h2><div class="tiles" style="margin:12px 0 30px"><div class="tile"><p>Profit every six months</p><div class="r"><b class="${tone(E.shopProfit(g))}" style="font-size:26px">${$(E.shopProfit(g))}</b></div><p>Customers are at ${Math.round(g.shop.customers * 100)}% of normal.</p></div>${g.shop.n < E.SHOP.max ? `<div class="tile"><h3>Open another shop</h3><p>A manager runs it, and it adds about ${$(E.SHOP.each * E.SHOP.fade ** (g.shop.n - 1) * g.costs / E.RULES.costs * g.shop.customers)} of profit every six months.</p><div class="btns"><button class="btn main" data-act="shop" ${g.cash < E.shopCost(g) ? "disabled" : ""}>${g.cash < E.shopCost(g) ? "Needs" : "Open for"} ${$(E.shopCost(g))}</button></div></div>` : ""}${f ? `<div class="tile"><h3>Sell the business</h3><p>Someone would pay you ${short(E.shopWorth(g))} for all of it today.</p><div class="btns"><button class="btn" data-act="sellshops">Sell it all</button></div></div>` : ""}</div>`);
+  if (k) out.push(`<h2>Pick ${k} ${k === 1 ? "industry" : "industries"} to research</h2><p class="lead2">You find out which of their stocks should beat the market. Picking another swaps out your oldest one. ${g.callLog[1] ? `Right ${g.callLog[0]} of ${g.callLog[1]} times so far.` : ""}</p><div class="chips" style="margin-bottom:30px">${Object.keys(g.sectors).map((s) => `<button data-cover="${s}" aria-pressed="${g.covered.includes(s)}">${ind(s).name}</button>`).join("")}</div>`);
+  if (f) out.push(`<h2>Your team</h2><p class="lead2">Fees pay for them. Your fund paid you ${short(f.lastPay)} last time, after ${short(E.payroll(g))} for staff.</p><div class="tiles">${Object.entries(E.TEAM).map(([t, T]) => { const n = f.team[t], next = n < 3 ? E.teamCost(g, t, n + 1) - E.teamCost(g, t, n) : 0; return `<div class="tile ${n ? "on" : ""}"><div class="r"><h3>${T.name}</h3><span class="mini"><button data-hire="${t}" data-by="-1" ${n ? "" : "disabled"} aria-label="Let one go: ${T.name}">${minus}</button><b>${n}</b><button data-hire="${t}" data-by="1" ${n < 3 ? "" : "disabled"} aria-label="Hire one: ${T.name}">+</button></span></div><p>${T.does}${next ? ` The next one costs ${short(next)} every six months.` : ""}</p></div>`; }).join("")}</div>
+  <h2>Your own money</h2><p class="lead2">Living costs are ${$(g.costs)} every six months. Your own money in the fund pays no fees.</p><div class="tiles"><div class="tile"><p>In cash</p><div class="r"><b class="${g.cash < g.costs ? "down" : ""}" style="font-size:24px">${short(g.cash)}</b></div><div class="btns"><button class="btn main" data-move="${c - Math.min(c, 3 * g.costs)}" ${c - 3 * g.costs < 1 ? "disabled" : ""}>Put spare cash in the fund</button></div></div><div class="tile"><p>In the fund</p><div class="r"><b style="font-size:24px">${short(f.mine)}</b></div><div class="btns"><button class="btn" data-move="${-f.mine / 2}" ${f.mine < 2 ? "disabled" : ""}>Take out half</button></div></div></div>`);
+  else out.push(`<p class="lead2">Living costs are ${$(g.costs)} every six months.${list.length ? "" : ` Your pay is ${$(g.pay)}.`}</p>`);
+  out.push(`<div class="btns" style="margin-top:36px">${asking ? `<button class="btn main" data-act="${asking}">${asking === "retire" ? "Yes, retire now" : "Yes, end this game"}</button><button class="btn" data-act="keep">Keep playing</button>` : `<button class="btn" data-act="askretire">Retire now</button><button class="btn" data-act="ask">Start over</button>`}</div>`);
+  return out.join("");
+}
+
+// ---------- the game: side panel ----------
+const barLine = (name, v, max, label, note = "") => `<li><span>${name}</span><span class="b"><i class="${v >= 0 ? "p" : "m"}" style="width:${Math.min(50, Math.abs(v) / max * 50).toFixed(1)}%"></i></span><span class="v ${tone(v)}">${label}</span>${note ? `<small>${note}</small>` : ""}</li>`;
+const events = (r) => (r.events.length ? `<ul class="events">${r.events.map((e) => `<li>${e}</li>`).join("")}</ul>` : "");
+const madeOf = (r) => { const f = r.fund, made = (m) => (f ? m.bet * m.total : m.value * m.total), list = r.moves.filter((m) => (f ? m.bet : m.value > 0)).sort((a, b) => made(b) - made(a)); return { f, made, list, say: (m) => (f ? pct(made(m), 1) : plus(made(m), tiny)) }; };
+function goalsBox() {   // the money bar, plus only what's still missing
+  const k = E.goals(g), r = g.record, v = E.vsMarket(g), w = E.netWorth(g); if (g.fund || E.canOpen(g)) return "";
+  const miss = !k.time ? `Also needed: ${4 - Math.min(r.turns, 4)} more ${4 - r.turns === 1 ? "turn" : "turns"} with a fifth of your money in stocks.` : !k.record ? `Your stocks are ${Math.abs(v * 100).toFixed(0)}% behind the market. Get within 10%.` : "";
+  return `<div class="sec goal"><div class="r"><h3>To open your own fund</h3><span>${tiny(w)} of $100k</span></div><div class="meter"><i style="width:${Math.max(0, Math.min(100, w / 1e3))}%"></i></div>${miss ? `<p class="soft">${miss}</p>` : ""}</div>`;
+}
+function review() {
+  const r = g.recap;
+  if (!r) return g.fund ? `<h2 class="t">Your fund is open</h2><p style="margin-top:8px">Press + to bet a stock will rise, or ${minus} to bet it will fall. Beat the market and investors add money. Fall behind and they leave.</p>`
+    : `<h2 class="t">Your first six months</h2><ol class="how1"><li>Tap a company to see how it's doing.</li><li>Press + to buy, or tap the amount for quick choices.</li><li>Press Next six months.</li></ol>${goalsBox()}`;
+  const d = r.after - r.before, { f, made, list, say } = madeOf(r), max = Math.max(...list.map((m) => Math.abs(made(m))), 1e-9), rest = r.moves.filter((m) => !list.includes(m) && !E.isWide(m.name)).sort((a, b) => b.total - a.total), line = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
+  return `<h2 class="t">Last six months<br><span class="${tone(d)}">${plus(d)}</span></h2><p class="soft" style="margin-top:6px">${f ? `Your fund ${pct(f.net, 1)}, market ${pct(r.market, 1)}` : `The market moved ${pct(r.market)}`}</p>${events(r)}
+  ${list.length ? `<ul class="bars" style="margin-top:8px">${list.map((m) => barLine(co(m.name), made(m), max, say(m))).join("")}</ul>` : ""}${goalsBox()}
+  <details id="more" ${more ? "open" : ""} style="margin-top:14px"><summary>More</summary><table class="data">${f ? `${line("Investors " + (f.flow < 0 ? "took out" : "added"), short(Math.abs(f.flow)))}${line("Fees", short(f.feeYear + f.feeProfit))}${line("Staff and office", short(-f.office))}${line("Tax", short(-f.tax))}${line("<b>You kept</b>", `<b>${short(f.pay + r.pay)}</b>`)}${line("From the economy", col(f.economy, 1))}${line("From your stock picking", col(f.picks, 1))}${line("From luck", col(f.luck, 1))}` : `${line("Pay", $(r.pay))}${line("Living costs", minus + $(r.costs))}`}${r.homes.length ? line("Rent after costs", plus(r.homes.reduce((a, h) => a + h.income - h.repair, 0), $)) : ""}</table><h3 style="margin:18px 0 4px">What you passed on</h3><ul class="bars">${rest.map((m) => barLine(co(m.name), m.total, Math.max(...rest.map((x) => Math.abs(x.total))), pct(m.total))).join("")}</ul></details>`;
+}
+const LAYERS = { market: ["The market", "Everything moved, and this one moves more or less than most."], industry: ["Its industry", "Its cycle, plus interest rates, inflation and home prices."], profits: ["Profits against forecasts", "It earned more or less than people expected."], price: ["Cheap or expensive", "Cheap stocks tend to drift up, and expensive ones down."], mood: ["Mood", "Winners keep going for a while, and loved stocks fall hard."], luck: ["Luck", "Things nobody could have known."] };
+function mover(k) {
+  const I = ind(k), out = [];
+  if (I.economy > 0.15) out.push("does best when the economy is growing"); else if (I.economy < 0) out.push("holds up well in recessions");
+  if (I.rates > 0.01) out.push("likes rising interest rates"); else if (I.rates < -0.015) out.push("gets hurt when interest rates rise");
+  if (I.inflation > 1) out.push("gains when inflation is high"); else if (I.inflation < -0.7) out.push("gets hurt by inflation");
+  if (I.homes > 1) out.push("follows home prices");
+  return `This industry ${out.length ? out.join(", ").replace(/, ([^,]*)$/, " and $1") : "mostly moves on its own news"}. Good and bad times come around about every ${Math.round(I.cycles[0][0] / 2)} years${I.cycles.length > 1 ? `, on top of a slow swing that takes about ${Math.round(I.cycles[1][0] / 2)}` : ""}.`;
+}
+const flip = () => [E.INDEX, E.BONDS, ...Object.keys(g.sectors).flatMap((k) => g.companies.filter((c) => c.ind === k).map((c) => c.name))];
+const phead = (arrows) => `<div class="phead"><button data-act="close">${narrow() ? "Close" : "Back"}</button>${arrows ? `<span><button class="arr" data-act="prev" aria-label="Previous company">\u2039</button><button class="arr" data-act="nextco" aria-label="Next company">\u203a</button></span>` : ""}</div>`;
+function company(n) {
+  const c = E.byName(g, n), paid = !g.fund && g.hold[n] >= 1 ? g.paid[n] : 0, gain = paid ? g.hold[n] - paid : 0, mine = paid >= 1 ? `<p class="soft" style="margin:-4px 0 12px">You're <b class="${tone(gain / paid)}">${gain >= 0 ? "up" : "down"} ${tiny(Math.abs(gain))} (${pct(gain / paid)})</b> since you bought.</p>` : "";
+  const top = (sub, price) => `${phead(true)}<h2 class="t">${n}</h2><p class="soft">${sub}</p>${price}<svg class="chart" id="price" role="img" aria-label="Price of ${n} over time"></svg>${mine}<div class="wide">${control(n)}${presets(n)}</div>`;
+  if (E.isWide(n)) return top(n === E.INDEX ? "Every company at once" : `Pays ${E.rateNow(g).toFixed(1)}% a year`, "") + `<p style="margin-top:16px">${n === E.INDEX ? "There are no clues to read, because this is what every stock is measured against." + (g.fund ? " Betting against it protects your fund if you expect a bad stretch." : "") : "You lend to the government and earn interest. If rates fall, your bonds are worth more. If they rise, they're worth less."}</p>`;
+  if (!c) return `${phead(false)}<h2 class="t">${n}</h2><p>This company is no longer on the market.</p>`;
+  const norm = E.normal(g, c), pe = E.pe(c), cov = E.cover(g, c), r = !c.fresh && g.recap?.moves.find((m) => m.name === n), s = standouts(c).slice(0, 3), max = r && Math.max(...Object.values(r.parts).map(Math.abs), 0.02), fact = (a, b, note = "") => `<div><small>${a}</small><b>${b}</b>${note ? `<small>${note}</small>` : ""}</div>`;
+  return top(`${c.does}. <button class="link" data-side="ind:${c.ind}">${ind(c.ind).name}</button>`, `<div class="price"><b>$${c.price.toFixed(2)}</b>${c.last === undefined || c.fresh ? "" : `<span>${col(c.last)} in six months</span>`}</div>`)
+  + `${c.news ? `<p class="news">${c.news}</p>` : ""}<ul class="sum3">${s.length ? s.map((x) => `<li><b class="${x.tone || ""}">${x.short}</b>${x.why}</li>`).join("") : "<li>Nothing stands out right now.</li>"}</ul>
+  <details id="deep" ${deep ? "open" : ""}><summary>All the numbers</summary><div class="facts">${fact("P/E", pe.toFixed(0), `${(pe * Math.exp(norm)).toFixed(0)} on a normal year's profits`)}${fact("Profits now", Math.abs(norm) < 0.03 ? "Normal" : `${Math.abs((Math.exp(norm) - 1) * 100).toFixed(0)}% ${norm >= 0 ? "above" : "below"} normal`)}${fact("Expected growth", pct(c.expect / 100), "in the next year")}${fact("Last report", c.fresh ? "None yet" : Math.abs(c.beat) < 0.006 ? "As expected" : `${c.beat > 0 ? "Beat" : "Missed"} by ${Math.abs(c.beat * 100).toFixed(1)}%`)}${fact("Keeps from $100 of sales", "$" + c.margin, c.margin > 18 ? "Hard to compete with" : c.margin < 9 ? "Easy to copy" : "")}${fact("Profits cover interest", cov >= 50 ? "Almost no debt" : cov.toFixed(1) + " times", cov < 2.2 ? "That's risky" : "")}</div><div class="sec"><h3>${ind(c.ind).name} profits</h3><svg id="cycle" class="chart" style="height:88px;margin-bottom:6px" role="img" aria-label="Industry profits over time"></svg><p class="soft">${cycleLine(c.ind)}. ${mover(c.ind)}</p></div>
+  ${r ? `<div class="sec"><h3>Why it moved ${pct(r.total)} last time</h3><ul class="bars">${Object.keys(LAYERS).map((k) => barLine(LAYERS[k][0], r.parts[k], max, pct(r.parts[k], 1), LAYERS[k][1])).join("")}</ul></div>` : ""}</details>`;
+}
+const industry = (k) => `${phead(false)}<h2 class="t">${ind(k).name}</h2><p style="margin-top:6px">${cycleLine(k)}.</p><svg id="cycle" class="chart" style="height:130px" role="img" aria-label="Industry profits over time"></svg><p class="soft">${mover(k)} ${{ Short: "Few new ones means prices can rise, which is good for profits.", "Too much coming": "Too many new ones usually means profits are about to fall.", Balanced: "" }[g.sectors[k].supply]}</p><ul class="sum3" style="margin-top:12px">${g.companies.filter((c) => c.ind === k).map((c) => `<li><b>${co(c.name)}</b>${c.does}. ${standouts(c).map((s) => s.short).slice(0, 3).join(". ") || "Nothing stands out"}.</li>`).join("")}</ul>`;
+function ecoPanel() {
+  const e = economy(), box = (id, n, v, note) => `<div class="sec"><div class="price" style="margin:0;justify-content:space-between"><h3>${n}</h3><b style="font-size:18px">${v}</b></div><svg class="chart" id="${id}" style="height:62px;margin:0 0 4px" role="img" aria-label="${n} over time"></svg><p class="soft" style="font-size:14px">${note}</p></div>`;
+  return `${phead(false)}<h2 class="t">The economy is ${{ Shrinking: "shrinking", Recovering: "recovering", Growing: "growing", Slowing: "slowing down" }[e.phase]}</h2><p style="margin-top:8px">${{ Shrinking: "Banks, travel, cars and industry are hit hardest. Food, utilities and health care hold up. Recoveries usually start with a jump.", Recovering: "This is often the best stretch for stocks that fell hardest.", Growing: "Most companies are doing well. Watch for industries where too much is being built.", Slowing: "Profits are still good, but recessions often follow. Safer companies and bonds do better." }[e.phase]}</p>
+  ${box("e1", "Stock market", pct(e.a.market), "In the last six months")}${box("e2", "Interest rates", e.rate.toFixed(1) + "%", "Rising rates hurt utilities, software and home builders, and help banks.")}${box("e3", "Inflation", plain(year(e.a), 1), "High inflation helps oil, mining and farming. It hurts stores, travel and fashion.")}${box("e4", "Home prices", pct(e.a.home, 1), "Home builders and property follow these.")}`;
+}
+function drawSide() {
+  const q = (id) => document.getElementById(id), p = q("price"), c = q("cycle"), k = side?.startsWith("ind:") ? side.slice(4) : side?.startsWith("co:") ? E.byName(g, side.slice(3))?.ind : null;
+  if (p) drawPrice(p, side.slice(3)); if (c && k) c.clientWidth && drawLine(c, cyclePath(k, 40), 100, "Normal");
+  if (q("e1")) { const n = Math.min(24, g.index.length), t0 = g.turn - n + 1, m = Math.min(24, g.turn + E.RULES.warmup + 1), rates = Array.from({ length: m }, (_, i) => E.period(g, g.turn - m + 1 + i).rate); drawLine(q("e1"), weave(g.index.slice(-n), t0, 6, marketShape), null); drawLine(q("e2"), weave(rates, g.turn - m + 1, 6, (t, k) => Array.from({ length: k + 1 }, (_, i) => between(month(t, 1), i / k) / 100), false), null); drawBars(q("e3"), past(16, year)); drawBars(q("e4"), past(16, (x) => x.home)); }
+}
+const sideHtml = () => (side?.startsWith("co:") ? company(side.slice(3)) : side?.startsWith("ind:") ? industry(side.slice(4)) : side === "eco" ? ecoPanel() : side === "rev" ? phead(false) + review() : review());
+function brief() {   // small screens: one line that opens the full story
+  const r = g.recap, d = r ? r.after - r.before : 0;
+  return `<button class="brief" data-side="rev"><span>${r ? "Last six months" : g.fund ? "Your fund is open" : "How to start"}</span>${r ? `<b class="${tone(d)}">${plus(d)}</b>` : ""}<span aria-hidden="true">\u203a</span></button>${r ? events(r).replace('"events"', '"events short1"') : ""}`;
+}
+
+// ---------- the game: put together ----------
+const zeros = (w) => { if (w < 1000) return ""; const full = Math.max(0, Math.log10(Math.max(1, w))), next = 10 ** Math.min(9, Math.floor(full) + 1); return `<div class="zeros" role="img" aria-label="${Math.floor(full)} of 9 zeros">${Array.from({ length: 9 }, (_, i) => `<i style="--f:${Math.max(0, Math.min(1, full - i)) * 100}%"></i>`).join("")}<span>${w >= 1e9 ? "All nine zeros" : `${Math.floor(full)} of 9 zeros. Next is ${next >= 1e9 ? "$1B" : next >= 1e6 ? "$" + next / 1e6 + "M" : "$" + next / 1e3 + "k"}`}</span></div>`; };
+function play() {
+  const w = E.netWorth(g), b = g.fund && E.bets(g), P = (x) => Math.round(x * 100) + "%", t = (k, n) => `<button class="tab" role="tab" data-tab="${k}" aria-selected="${tab === k}">${n}</button>`, onSmall = side && narrow(), doing = E.choices(g).length ? SHORT[g.focus] : "", dock = `<div class="dock play"><span class="tot"><small>${g.fund ? "Fund" : "Cash"}</small><b class="${!g.fund && g.cash < 0 ? "down" : ""}">${tiny(g.fund ? E.fundSize(g) : g.cash)}</b></span><button class="btn undo" data-act="undo" ${undo.length ? "" : "disabled"}>Undo</button><button class="btn main" data-act="next"><span>Next six months${doing ? `<small>${doing}</small>` : ""}</span></button></div>`;
+  return `<div class="stage"><div class="top"><div><div class="age">Age ${ageText(g.turn)}, ${g.fund ? "running your own fund" : lower(E.JOBS[g.job].name)}</div>${g.fund ? `<div class="two"><div><h1 class="worth">${short(w)}</h1><small>is yours</small></div><div><b class="worth fundv">${short(E.fundSize(g))}</b><small>in your fund</small></div></div>` : `<h1 class="worth">${short(w)}</h1>`}${ecoLine()}</div><svg id="wealth" role="img" aria-label="Your wealth over time, now ${short(w)}"></svg></div></div>
+  <div class="sheet"><div class="desk"><div class="main1">${brief()}${E.canOpen(g) ? `<div class="ready"><h2>You can open your own fund</h2><button class="btn white" data-act="setup">Open your fund</button></div>` : ""}
+  <div class="tabs" role="tablist">${t("invest", "Invest")}${t("property", "Property")}${t("work", g.fund ? "Your firm" : "Your job")}${tab === "invest" ? `${g.fund ? `<span class="sum"><b>${P(b.long)}</b> for, <b>${P(b.short)}</b> against</span>` : ""}${shortcuts()}` : ""}</div>
+  <div class="tabbody" data-key="${tab}">${tab === "invest" ? invest() : tab === "property" ? property() : work()}</div></div><aside class="panel ${onSmall ? "open" : ""}" aria-label="Details">${narrow() ? "" : dock}<div class="in" data-key="${side}">${sideHtml()}</div></aside></div></div>${onSmall ? `<button class="scrim" data-act="close" aria-label="Close" tabindex="-1"></button>` : ""}
+  ${narrow() ? dock : ""}`;
+}
+function charts() {
+  const el = document.getElementById("wealth"); if (el && g) drawWealth(el, g.path); if (g) drawSide();
+  const h = document.getElementById("hist"); if (h) { drawWealth(h, g.path, { dark: false, mark: turnPicked, axis: true }); h.onpointerdown = h.onpointermove = (e) => { const t = h.at(e.clientX - h.getBoundingClientRect().left); if (t !== turnPicked) { turnPicked = t; historyTurn(); charts(); } }; }
+}
+function countUp(from, to) {
+  const el = app.querySelector(".worth"); if (!el || still()) return; const start = performance.now(), me = rolling = {};
+  const tick = (now) => { if (rolling !== me || !el.isConnected) return; const t = Math.min(1, (now - start) / 700), e = 1 - (1 - t) ** 3; el.textContent = short(from + (to - from) * e); if (t < 1) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+function setup() {
+  const p = fees, out = E.raiseQuote(g, p.yearly, p.profit, p.share), own = Math.max(0, g.cash + E.stockValue(g)), P = (v) => Math.round(v * 100) + "%", pick = (key, vals) => `<div class="seg">${vals.map((v) => `<button data-fee="${key}" data-v="${v}" aria-pressed="${p[key] === v}">${P(v)}</button>`).join("")}</div>`;
+  app.innerHTML = `<div class="setup stage"><div class="l"><h1>Set up your fund</h1><p style="margin-top:20px">Investors would hand you</p><div class="worth">${short(out)}</div><p>Your record, the people you know and your fees decide this. ${g.job === "owner" ? "A manager takes over your shops, and you keep the profits." : "You quit your job today."} The stocks you own are sold, and you start the fund with a clean slate.</p></div>
+  <div class="r"><fieldset><legend>Yearly fee</legend><p class="soft">You get this even in bad years, about ${short(out * p.yearly)} to start. Higher fees raise less.</p>${pick("yearly", E.FEES.yearly)}</fieldset><fieldset><legend>Share of profits</legend><p class="soft">You earn this only when the fund reaches a new high.</p>${pick("profit", E.FEES.profit)}</fieldset><fieldset><legend>Your own money in the fund</legend><p class="soft">More raises more. You'd keep ${$(own * (1 - p.share))}, and living costs are ${$(g.costs)} every six months.</p>${pick("share", [0.25, 0.5, 0.75])}</fieldset><p class="soft" style="margin-bottom:14px">You can't change your fees later.</p><div class="btns"><button class="btn main big" data-act="open">Open the fund</button><button class="btn big" data-act="notyet">Not yet</button></div></div></div>`;
+}
+function end() {
+  const w = E.netWorth(g), f = g.fund, how = g.over, y = f || g.why, best = fastest(), won = how === "billion", at = `age ${ageText(g.turn)}`;
+  const text = won ? `You got there at ${at}${best === E.age(g) ? ", your fastest yet" : `. Your fastest is age ${best}`}.` : how === "broke" ? `It ended at ${at}, when your debts got bigger than everything you could sell.` : `You stopped at ${at}, ${(w / 1e7).toFixed(w < 1e8 ? 1 : 0)}% of the way there.`;
+  const call = (c, good) => (c ? `<section><h2>${good ? "Best call" : "Worst call"}: ${c.name}</h2><p>It ${c.moved > 0 ? "rose" : "fell"} ${Math.abs(c.moved * 100).toFixed(0)}%, and you ${c.fund ? `bet ${Math.round(Math.abs(c.bet) * 100)}% of the fund ${c.bet > 0 ? "on" : "against"} it` : "owned it"}. That ${good ? "made" : "cost"} ${f && c.fund ? "the fund" : "you"} <b class="${tone(c.dollars)}">${short(Math.abs(c.dollars))}</b>.</p></section>` : ""), parts = [["The economy", y.economy || 0], ["Your stock picking", y.picks || 0], ["Luck", y.luck || 0]], max = Math.max(...parts.map((p) => Math.abs(p[1])), 1);
+  app.innerHTML = `<div class="end stage"><h1>${won ? "You made a billion" : how === "broke" ? "You went broke" : f ? "You retired short of a billion" : "You retired without a fund"}</h1><div class="worth">${short(w)}</div>${zeros(w)}<p>${text} ${f ? `$100 with you became ${$(f.track * 100)}. In the whole market it would have become ${$(f.index * 100)}.` : ""}</p><div class="btns"><button class="btn white big" data-act="restart">Play again</button><button class="btn clear big" data-act="history">See every move</button></div><svg id="wealth" role="img" aria-label="Your wealth over the game"></svg></div>
+  <div class="sheet"><div class="cols" style="margin:0">${call(g.best, true)}${call(g.worst, false)}<section><h2>What moved ${f ? "your fund" : "your stocks"}</h2><ul class="bars">${parts.map(([n, v]) => barLine(n, v, max, plus(v, tiny))).join("")}</ul></section><section><h2>The real years you played</h2><table class="data">${E.yearsLived(g).map((l) => `<tr><td>${l.from === l.to ? l.from : `${l.from} to ${l.to}`}</td><td>${col(l.market)}</td></tr>`).join("")}</table></section></div></div>`;
+  charts();
+}
+
+// ---------- history ----------
+const share = (w) => (Math.abs(w) < 0.001 ? "no bet" : `${Math.round(Math.abs(w) * 100)}% ${w > 0 ? "for" : "against"}`);
+const say = (a) => ({ buy: () => `Bought ${$(a.d)} of <b>${a.n}</b>`, sell: () => `Sold ${a.all ? "all of" : $(a.d) + " of"} <b>${a.n}</b>${a.all ? ` for ${$(a.d)}` : ""}`, bet: () => `<b>${a.n}</b>: from ${share(a.from)} to ${share(a.to)}`, fix: () => `Fixed up your ${a.n.toLowerCase()} for ${$(a.d)}`, borrow: () => `Borrowed ${$(a.d)} against your ${a.n.toLowerCase()}`, rate: () => `Got a lower rate on your ${a.n.toLowerCase()}`, home: () => `Bought a ${a.n.toLowerCase()} worth ${$(a.d)}`, sellhome: () => `Put your ${a.n.toLowerCase()} up for sale`,
+  shop: () => (a.d > 0 ? `Opened ${a.d === 1 ? "a shop" : a.d + " shops"}` : "Sold your shops"), money: () => (a.d > 0 ? `Moved ${short(a.d)} of your cash into the fund` : `Took ${short(-a.d)} of your own money out of the fund`), team: () => `${a.d > 0 ? "Hired" : "Let go"} ${Math.abs(a.d)} in ${E.TEAM[a.n].name.toLowerCase()}`, focus: () => `Changed what you do: ${lower(a.n || "")}`,
+  open: () => `<b>Opened your fund</b> at ${Math.round(a.yearly * 100)}% a year and ${Math.round(a.profit * 100)}% of profits, with ${short(a.raised)} from investors` })[a.k]();
+const turnsPlayed = () => (g.over ? g.log : [...g.log, { t: g.turn, did: E.actions(g), now: true, fund: !!g.fund, held: [], events: [] }]);
+function historyScreen() {
+  const all = turnsPlayed().filter((l) => l.did.length);
+  app.innerHTML = `<div class="head1 stage"><h1>Every move you've made</h1></div><div class="sheet"><div class="hist"><div><svg class="chart" id="hist" role="img" aria-label="Your wealth over time. Click to pick a turn."></svg><div class="moves">${[...all].reverse().map((l) => `<button class="move" data-turn="${l.t}"><b>Age ${ageText(l.t)}</b><span>${say(l.did[0])}${l.did.length > 1 ? ` <span class="soft">and ${l.did.length - 1} more</span>` : ""}</span>${l.now ? "<span>Now</span>" : `<span class="${tone(l.d)}">${plus(l.d, tiny)}</span>`}</button>`).join("") || `<p class="soft">Nothing yet. Your moves will show up here.</p>`}</div></div><div id="turn"></div></div></div>${backDock()}`;
+  historyTurn(); charts();
+}
+function historyTurn() {
+  const t = turnPicked, l = turnsPlayed().find((x) => x.t === t), a = g.path[t], b = g.path[t + 1];
+  document.getElementById("turn").innerHTML = `<div class="when"><button data-turn="${t - 1}" ${t <= 0 ? "disabled" : ""} aria-label="Earlier">\u2039</button><h2>Age ${ageText(t)}</h2><button data-turn="${t + 1}" ${t >= g.path.length - 1 ? "disabled" : ""} aria-label="Later">\u203a</button></div><p style="margin:10px 0">${b === undefined ? `You had <b>${short(a)}</b>.` : `You went from <b>${short(a)}</b> to <b>${short(b)}</b>. The market moved ${col(l.market)}, and the economy was ${E.PHASES[l.phase]}.`}</p>
+  ${l?.did.length ? `<ul class="did">${l.did.map((x) => `<li>${say(x)}</li>`).join("")}</ul>` : `<p class="soft">You changed nothing.</p>`}${l ? events(l) : ""}${l?.held.length ? `<table class="data" style="margin-top:12px"><tr><th>What you held</th><th>${l.fund ? "Bet" : "Amount"}</th><th>Moved</th></tr>${l.held.map(([n, v, m]) => `<tr><td>${n}</td><td>${l.fund ? share(v) : tiny(v)}</td><td>${col(m)}</td></tr>`).join("")}</table>` : ""}`;
+  for (const m of document.querySelectorAll(".move")) m.setAttribute("aria-current", +m.dataset.turn === t);
+}
+
+// ---------- how it works, stats ----------
+function how() {
+  const layer = (a, b, art) => `<li><b>${a}</b><p>${b}</p><svg viewBox="0 0 300 90" aria-hidden="true">${art}</svg></li>`, A = "var(--accent)", G = "#c3c6cf";
+  const line = (f, c, w = 2.2, wide = 294, rough = 9) => { const n = 90, z = wander("how" + c + rough + wide, n, rough); return `<polyline points="${z.map((d, i) => `${(3 + i / n * wide).toFixed(1)},${(f(i / n) + d).toFixed(1)}`).join(" ")}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`; }, tag = (x, y, t, a = "start") => `<text x="${x}" y="${y}" font-size="13" font-weight="550" fill="var(--ink)" stroke="#fff" stroke-width="5" paint-order="stroke" text-anchor="${a}">${t}</text>`;
+  let v = 0; const real = E.HIST.map((h) => (v += Math.log(1 + h[2])));
+  const art = { market: Array.from({ length: Math.ceil(real.length / 6) }, (_, k) => `<polyline points="${real.slice(k * 6, k * 6 + 7).map((y, i) => `${(3 + (k * 6 + i) / real.length * 294).toFixed(1)},${(84 - y / v * 76).toFixed(1)}`).join(" ")}" fill="none" stroke="${k % 2 ? A : "var(--bright)"}" stroke-width="4" stroke-linejoin="round"/>`).join(""),
+    industry: line((x) => 16 - 11 * Math.sin(x * 2 * Math.PI * 5), A, 2.2, 226, 4) + line((x) => 46 - 11 * Math.sin(x * 2 * Math.PI * 1.1), "var(--bright)", 2.2, 226, 6) + line((x) => 76 - 9 * Math.sin(x * 2 * Math.PI * 0.45 - 1), G, 2.2, 226, 7) + tag(238, 20, "Chips") + tag(238, 50, "Building") + tag(238, 80, "Mining"),
+    profits: [[.5, .74], [.62, .5], [.72, .9], [.84, .7], [.92, .6]].map(([a, b], i) => `<rect x="${9 + i * 60}" y="${88 - b * 80}" width="36" height="${b * 80}" rx="8" fill="${b > a ? "var(--up)" : "var(--down)"}"/><line x1="${4 + i * 60}" x2="${50 + i * 60}" y1="${88 - a * 80}" y2="${88 - a * 80}" stroke="var(--ink)" stroke-width="2.5" stroke-linecap="round"/>`).join(""),
+    price: line((x) => 46 - 32 * Math.sin(x * 2 * Math.PI * 1.25 + 1.6), A, 2.2, 206, 8) + line((x) => 50 - 5 * Math.sin(x * 5), G, 2.2, 206, 5) + tag(218, 22, "P/E today") + tag(218, 55, "On normal") + tag(218, 71, "profits"),
+    mood: line((x) => (x < 0.72 ? 80 - 68 * (x / 0.72) ** 1.8 : 12 + 56 * (1 - Math.exp(-(x - 0.72) * 18))), A, 2.2, 294, 14),
+    luck: Array.from({ length: 60 }, (_, i) => { const a = Math.sin(i * 78.2) * 43758.5, b = Math.sin(i * 12.9 + 4) * 24634.6, q = a - Math.floor(a), r = b - Math.floor(b); return `<circle cx="${(6 + i / 59 * 288).toFixed(1)}" cy="${(45 + (q + r - 1) * 40).toFixed(1)}" r="4" fill="${[A, "var(--bright)", G][i % 3]}"/>`; }).join("") };
+  app.innerHTML = `<div class="head1 stage"><h1>How it works</h1><p>Every turn is six months. Get paid, invest, open a fund once you have $100,000 and a decent record, and reach $1 billion before you turn ${E.age({}, E.RULES.turns)}. Your score is your age when you get there.</p></div>
+  <div class="sheet"><h2 style="font-size:26px;letter-spacing:-.035em">Six things move every stock</h2><p class="soft">Click a company to see how much each one mattered last time. No single clue is right often enough to win on its own.</p>
+  <ul class="layers" style="margin:10px 0 26px">${layer("The market", "This is the real US stock market from 1975 to 2026, in stretches of two or three years that are put in a new order each game. Recessions lead to recoveries, so it plays out like real history, but you can't look up what's next.", art.market)}
+  ${layer("Its industry", "Every industry has its own cycle. Chips boom and bust about every four years, and home building takes closer to eighteen. Oil and mining also have a slow swing that takes 30 to 40 years. Good times end when too much gets built, so watch for new supply.", art.industry)}
+  ${layer("Profits against forecasts", "A company can do well and still fall if people expected more. Headlines, executives buying or selling, and the last report all hint at what's coming. Each one is wrong some of the time, so look for two or three that agree.", art.profits)}
+  ${layer("Cheap or expensive", "A low P/E isn't always cheap. Homebuilders look cheapest right before a bust, because profits are at their peak. Check the P/E on a normal year's profits instead. Some cheap stocks stay cheap for years, because sometimes the market is right about them.", art.price)}
+  ${layer("Mood", "Stocks that beat the market over the last year often keep going for a while. But once everyone loves a stock, bad news hits it much harder.", art.mood)}
+  ${layer("Luck", "For one stock over six months, this is usually the biggest part. Fires, lawsuits and buyouts are in here too. It evens out over time, and good reading doesn't, so own several stocks.", art.luck)}</ul>
+  <div class="cols"><section><h2>Buying and selling</h2><p>Press + and ${minus}, or tap the amount between them for quick choices like 25% or all your cash. There are no fees, and you can undo anything until you press Next six months.</p></section>
+  <section><h2>Running your fund</h2><p>Bet for a stock if you think it will rise, or against it if you think it will fall. You can put up to 40% on one stock and 200% in total. Anything past 100% is borrowed.</p></section>
+  <section><h2>Property</h2><p>You put some money down and borrow the rest. Set the rent, fix places up, and borrow against them to invest more. Bigger buildings open up as you get richer.</p></section>
+  <section><h2>Going broke</h2><p>If you run out of cash, your stocks are sold first, then your shops and property. You lose if you still owe more than $15,000 on your credit card. If your last investors leave, you go back to your old job and keep going.</p></section>
+  <section><h2>What's real</h2><p>The market, interest rates, inflation, home prices and recessions are real. The ${Object.values(E.COMPANIES).flat().length} companies are made up, and their growth, debt and quality change every game.</p><p>Stock history: Robert Shiller. Home prices: FHFA. Recession dates: NBER. This is a game, not investment advice. It saves in this browser.</p></section></div></div>${backDock()}`;
+}
+const backDock = () => `<div class="dock"><button class="btn main" data-act="${looking && page() === "play" ? "back" : g ? "game" : "roles"}">${!g ? "Pick your role" : g.over ? "Back to your results" : "Back to the game"}</button></div>`;
+const HOW = { billion: "Made a billion", broke: "Went broke", retired: "Retired" };
+const fastest = () => { const w = games().filter((x) => x.how === "billion").map((x) => x.age); return w.length ? Math.min(...w) : null; };
+function stats() {
+  const all = games(), n = all.length, wins = all.filter((x) => x.how === "billion"), funds = all.filter((x) => x.fund), top = (l, f) => l.reduce((a, b) => (a && f(a) >= f(b) ? a : b), null), picks = all.reduce((a, x) => a + x.picks, 0), right = all.reduce((a, x) => a + x.right, 0), P = (a, b) => (b ? Math.round(a / b * 100) + "%" : "None yet"), tile = (t, v, s = "") => `<div><small>${t}</small><b>${v}</b><small>${s}</small></div>`;
+  const jobs = ROLE.map((k) => [k, all.filter((x) => x.job === k)]).filter(([, l]) => l.length).sort((a, b) => b[1].length - a[1].length), rich = top(all, (x) => x.worth);
+  app.innerHTML = `<div class="head1 stage"><h1>Your stats</h1><p>${n ? `${n} finished ${n === 1 ? "game" : "games"}, saved in this browser on this device.` : "Finish a game and your stats will show up here."}</p></div><div class="sheet">${n ? `<div class="nums">${tile("Billions made", wins.length, `${P(wins.length, n)} of games`)}${tile("Fastest billion", wins.length ? "Age " + fastest() : "None yet")}${tile("Most money", tiny(rich.worth), E.JOBS[rich.job].name)}${tile("Picks that beat the market", P(right, picks), picks ? `${right} of ${picks}` : "")}${tile("Funds that beat the market", P(funds.filter((x) => x.fund[0] >= x.fund[1]).length, funds.length))}${tile("Went broke", all.filter((x) => x.how === "broke").length)}</div>
+  <div class="cols"><section><h2>By role</h2><table class="data"><tr><th>Role</th><th>Games</th><th>Billions</th><th>Most money</th></tr>${jobs.map(([k, l]) => `<tr><td>${E.JOBS[k].name}</td><td>${l.length}</td><td>${l.filter((x) => x.how === "billion").length}</td><td>${tiny(top(l, (x) => x.worth).worth)}</td></tr>`).join("")}</table></section><section><h2>Past games</h2><table class="data"><tr><th>Game</th><th>Ended</th><th>Money</th></tr>${[...all].reverse().slice(0, 30).map((x) => `<tr><td><b>${HOW[x.how]}</b><br><span class="soft">${E.JOBS[x.job].name}${x.date ? `, ${new Date(x.date).toLocaleDateString()}` : ""}</span></td><td>Age ${x.age}</td><td>${tiny(x.worth)}</td></tr>`).join("")}</table></section></div>` : `<p class="soft">Nothing here yet.</p>`}</div>${backDock()}`;
+}
+function record() { if (!g?.over) return; const all = games(), one = E.summary(g); if (!all.some((x) => x.id === one.id)) store(STATS, [...all, { ...one, date: Date.now() }].slice(-300)); }
+// The last few hundred companies you met, so a new game brings new ones
+const meet = () => { if (!g || g.over) return; const now = g.companies.map((c) => c.name), old = load(SEEN) || []; if (now.some((n) => !old.includes(n))) store(SEEN, [...old.filter((n) => !now.includes(n)), ...now].slice(-380)); };
+
+// ---------- moving around ----------
+const page = () => { const at = { "#play": "play", "#stats": "stats", "#how-to-play": "how" }[location.hash] || "home"; return at === "home" && window.PORTAL ? (g ? "play" : "roles") : at === "play" && !g ? "roles" : at; };
+function paint(k) { const R = ROLES[k], s = document.body.style; for (const v of ["deep", "mid", "accent", "bright"]) s.setProperty("--" + v, R[v]); document.querySelector("meta[name=theme-color]").content = R.deep; }
+// Changes only the parts of the page that are different, so buying never makes the screen flash
+function patch(old, now) {
+  if (old.nodeType !== now.nodeType || old.nodeName !== now.nodeName || (old.dataset?.key || "") !== (now.dataset?.key || "")) return old.replaceWith(now);
+  if (old.nodeType === 3) { if (old.data !== now.data) old.data = now.data; return; }
+  for (const a of [...old.attributes]) if (!now.hasAttribute(a.name) && !(old.nodeName === "svg" && /viewBox|style/.test(a.name))) old.removeAttribute(a.name);
+  for (const a of now.attributes) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  if (old.nodeName === "INPUT") old.value = now.getAttribute("value");
+  if (old.nodeName === "svg") return;   // the charts draw themselves
+  const A = [...old.childNodes], B = [...now.childNodes], keyed = new Map(A.filter((n) => n.dataset?.key).map((n) => [n.dataset.key, n]));
+  B.forEach((b, i) => { const same = b.dataset?.key && keyed.get(b.dataset.key), a = same || old.childNodes[i]; if (same && old.childNodes[i] !== same) old.insertBefore(same, old.childNodes[i] || null); a ? patch(a, b) : old.append(b); });
+  while (old.childNodes.length > B.length) old.lastChild.remove();
+}
+function playNow() {
+  const html = play(), root = app.firstElementChild; if (!root?.classList.contains("game")) { app.innerHTML = `<div class="game">${html}</div>`; return charts(); }
+  const now = document.createElement("div"); now.className = "game"; now.innerHTML = html; patch(root, now); charts();
+}
+function draw() {
+  store(KEY, g); record(); meet(); racing++;
+  const at = page(), box = app.querySelector(".panel>.in"), keep = box && lastSide === at + side ? box.scrollTop : 0, a = (h, t) => `<a href="#${h}" ${location.hash === "#" + h ? 'aria-current="page"' : ""}>${t}</a>`;
+  paint(at === "roles" ? role : g ? g.job : role);
+  nav.innerHTML = (at === "play" && g && !fees ? `<button data-act="history" ${looking ? 'aria-current="page"' : ""}>History</button>` : "") + a("how-to-play", "How it works") + a("stats", "Stats");
+  at === "stats" ? stats() : at === "how" ? how() : at === "home" ? home() : at === "roles" ? roles() : looking ? historyScreen() : g.over ? end() : fees ? setup() : playNow();
+  const p = app.querySelector(".panel>.in"); if (p) p.scrollTop = keep; lastSide = at + side;
+  document.documentElement.style.overflow = app.querySelector(".panel.open") ? "hidden" : "";
+}
+let sizing = null, menu = false, more = false, deep = false;   // sizing = the stock whose quick amounts are open. more, deep = folds you opened
+let spot = 0;   // where you were in the game before opening another page
+const same = (el) => { const d = el.dataset; return el.tagName === "INPUT" ? `input[data-n="${d.n}"]` : Object.keys(d).length ? el.tagName.toLowerCase() + Object.entries(d).map(([k, v]) => `[data-${k}="${v}"]`).join("") : null; };
+function redraw() { const el = document.activeElement, box = el?.closest?.(".panel") ? ".panel " : "", s = el && app.contains(el) && same(el), y = scrollY, chips = app.querySelector(".roles")?.scrollLeft; draw(); scrollTo(0, y); if (chips) app.querySelector(".roles").scrollLeft = chips; if (s) app.querySelector(box + s)?.focus({ preventScroll: true }); }
+function act(fn, name) { const before = JSON.stringify(g), done = fn(); if (done) undo.push(before); redraw(); if (done && name) react(name); }
+// The buy reaction: the bar glides to its new size and gives one soft pulse
+function react(n) { if (still()) return; for (const p of app.querySelectorAll(`[data-pill="${CSS.escape(n)}"]`)) { p.getAnimations().forEach((a) => a.id === "buy" && a.cancel()); p.animate([{ boxShadow: "0 0 0 0 color-mix(in srgb,var(--accent) 45%,transparent)" }, { boxShadow: "0 0 0 7px color-mix(in srgb,var(--accent) 0%,transparent)" }], { duration: 420, easing: "ease-out", id: "buy" }); } }
+function go(hash) { location.hash === "#" + hash ? landed() : (location.hash = hash); }
+function clean() { undo = []; side = looking = fees = sizing = null; menu = false; asking = false; spot = 0; tab = "invest"; }
+function begin(k) { g = E.newGame(Math.floor(Math.random() * 2 ** 31), k, load(SEEN) || []); clean(); store(KEY, g); go("play"); }
+function fresh() { if (g) role = g.job; g = null; clean(); store(KEY, null); go("play"); }
+function landed() { draw(); scrollTo(0, page() === "play" ? spot : 0); }
+function look(s) { side = s; redraw(); const p = app.querySelector(".panel>.in"); if (p) p.scrollTop = 0; if (narrow()) app.querySelector(".phead button")?.focus({ preventScroll: true }); }
+const turnCo = (by) => { const l = flip(), i = l.indexOf(side.slice(3)); look("co:" + l[(i + by + l.length) % l.length]); };
+
+const pickMenu = (fn) => { menu = false; act(fn); };
+const ACT = {
+  roles: fresh, restart: fresh, start: () => begin(role), game: () => go("play"), stats: () => go("stats"),
+  next: () => { const was = E.netWorth(g); E.endTurn(g); undo = []; asking = false; side = sizing = null; menu = false; draw(); scrollTo({ top: 0, behavior: "auto" }); if (!g.over) countUp(was, E.netWorth(g)); },
+  undo: () => { g = JSON.parse(undo.pop()); redraw(); }, close: () => { side = null; redraw(); }, prev: () => turnCo(-1), nextco: () => turnCo(1),
+  cash: () => act(() => E.investCash(g)), menu: () => { menu = !menu; redraw(); }, calls: () => act(() => E.followCalls(g)), auto: () => act(() => E.setAuto(g, !g.auto)), even: () => pickMenu(() => E.evenOut(g)), clear: () => pickMenu(() => E.clearAll(g)), market: () => pickMenu(() => { E.clearAll(g); return E.setWeight(g, E.INDEX, 1); }), shop: () => act(() => E.openShop(g)), sellshops: () => act(() => E.sellShops(g)),
+  setup: () => { fees = { yearly: 0.02, profit: 0.2, share: 0.5 }; draw(); scrollTo(0, 0); }, notyet: () => { fees = null; draw(); }, open: () => { E.openFund(g, fees.yearly, fees.profit, fees.share); clean(); draw(); scrollTo(0, 0); },
+  history: () => { if (looking) return; spot = scrollY; looking = true; turnPicked = g.over ? g.path.length - 1 : g.turn; draw(); scrollTo(0, 0); }, back: () => { looking = null; draw(); scrollTo(0, spot); },
+  ask: () => { asking = "restart"; redraw(); }, askretire: () => { asking = "retire"; redraw(); }, keep: () => { asking = false; redraw(); }, retire: () => { E.retire(g); clean(); draw(); scrollTo(0, 0); },
+};
+let held = null, holdDone = false;   // press and hold + or - to keep going
+const stepOnce = (n, by) => { const w = E.weight(g, n); return E.setWeight(g, n, Math.round((w + by) * 20) / 20) || E.setWeight(g, n, w + by); };
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if ((menu || sizing) && !e.target.closest(".short,.pre,.ctl")) { menu = false; sizing = null; if (!b) return redraw(); } if (!b || b.disabled) return; const d = b.dataset;
+  if (d.role) { role = d.role; page() === "roles" ? (redraw(), innerWidth <= 700 || scrollTo(0, 0)) : g && !g.over ? go("play") : go("play"); }
+  else if (d.side) look(side === d.side && !narrow() ? null : d.side);
+  else if (d.tab) { tab = d.tab; asking = menu = false; sizing = null; redraw(); }
+  else if (d.step) { if (holdDone) { holdDone = false; return; } act(() => stepOnce(d.n, +d.step), d.n); }
+  else if (d.set !== undefined) { if (!b.closest(".panel")) sizing = null; act(() => E.setWeight(g, d.n, +d.set), d.n); }
+  else if (d.rent) act(() => E.setRent(g, +d.id, d.rent)); else if (d.do) act(() => E[d.do](g, +d.id));
+  else if (d.focus) act(() => E.setFocus(g, d.focus)); else if (d.cover) act(() => E.setCover(g, d.cover)); else if (d.hire) act(() => E.hire(g, d.hire, +d.by));
+  else if (d.home) act(() => E.buyHome(g, +d.home)); else if (d.move) act(() => E.moveMoney(g, +d.move));
+  else if (d.fee) { fees[d.fee] = +d.v; redraw(); }
+  else if (d.turn) { turnPicked = +d.turn; historyTurn(); charts(); if (b.classList.contains("move") && narrow()) document.getElementById("turn").scrollIntoView({ block: "center" }); }
+  else ACT[d.act]?.();
+});
+app.addEventListener("pointerdown", (e) => {
+  const b = e.target.closest("[data-step]"); if (!b || b.disabled) return; holdDone = false;
+  const { n, step } = b.dataset, inPanel = !!b.closest(".panel"), before = JSON.stringify(g); let went = false;
+  held = setTimeout(function more() { if (!stepOnce(n, +step)) return stop(); if (!went) undo.push(before); went = holdDone = true; redraw(); react(n); held = setTimeout(more, 130); }, 420);
+  const stop = () => { clearTimeout(held); if (went) setTimeout(() => { holdDone = false; }, 60); removeEventListener("pointerup", stop); removeEventListener("pointercancel", stop); }; addEventListener("pointerup", stop); addEventListener("pointercancel", stop);
+});
+app.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-step]")) e.preventDefault(); });
+// On the bar itself: a tap opens the quick amounts, and a sideways drag sets any amount
+app.addEventListener("pointerdown", (e) => {
+  const p = e.target.closest(".pill"); if (!p || e.button) return; const n = p.dataset.pill, box = p.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, max = g.fund ? E.limit(n) : 1; let w = null;
+  const at = (x) => { const f = Math.max(0, Math.min(1, (x - box.left) / box.width)); let v = Math.round((g.fund ? f * 2 - 1 : f) * max * 20) / 20; if (!g.fund) v = Math.min(v, E.weight(g, n) + Math.max(0, g.cash) / Math.max(1, E.investable(g))); return v; };
+  const move = (m) => { if (w === null) { if (Math.abs(m.clientX - x0) < 7 || Math.abs(m.clientY - y0) > Math.abs(m.clientX - x0)) return; p.setPointerCapture?.(m.pointerId); p.classList.add("drag"); } w = at(m.clientX); p.style.cssText = fill(w, max); p.className = pillClass(w) + " drag"; p.firstChild.innerHTML = amount(n, w); };
+  const end = (m) => { removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end); p.classList.remove("drag"); if (m.type === "pointercancel") return redraw(); if (w !== null) act(() => E.setWeight(g, n, w), n); else if (Math.abs(m.clientY - y0) < 9 && !p.closest(".panel")) { sizing = sizing === n ? null : n; menu = false; redraw(); } };
+  addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
+});
+app.addEventListener("change", (e) => { const r = e.target; if (r.type === "range") act(() => E.setWeight(g, r.dataset.n, r.value / 100), r.dataset.n); });   // arrow keys on a focused bar
+app.addEventListener("toggle", (e) => { if (e.target.id === "more") more = e.target.open; if (e.target.id === "deep") { deep = e.target.open; if (deep) drawSide(); } }, true);
+addEventListener("keydown", (e) => { if (page() !== "play" || !g || !side || looking) return; if (e.key === "Escape") ACT.close(); else if (side.startsWith("co:") && e.target.tagName !== "INPUT" && (e.key === "ArrowRight" || e.key === "ArrowLeft")) turnCo(e.key === "ArrowRight" ? 1 : -1); });
+let wasNarrow = narrow(); addEventListener("resize", () => { if (page() === "play" && wasNarrow !== narrow()) redraw(); else { charts();} wasNarrow = narrow(); });
+document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="#"]'); if (!a) return; if (page() === "play" && !looking) spot = scrollY; looking = null; if (a.hash === location.hash || (a.getAttribute("href") === "#" && !location.hash)) { e.preventDefault(); landed(); } });
+addEventListener("hashchange", landed);
+function boot(data) { document.querySelector(".home").innerHTML = logo() + "<span>Race to a billion</span>"; g = data?.g ?? load(KEY); if (g?.v !== 5) g = null; if (g) { g.avoid = g.avoid || []; if (!g.over) E.shuffleHistory(g, E.RULES.turns + E.RULES.warmup + 1); tab = data?.tab || "invest"; } draw(); }
+const hot = window.claude?.hot; hot?.snapshot?.(() => ({ g, tab })); hot?.ready ? hot.ready(boot) : boot(hot?.data);
+}

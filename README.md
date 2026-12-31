@@ -2,37 +2,36 @@
 
 **Play it:** https://ryanfan394-del.github.io/race-to-a-billion/
 
-A turn-based investing game. Go from your first paycheck to opening your own hedge fund, then race to $1 billion before age 60. Your score is the age you get there. Pick from eight careers, each with its own rule (see `JOBS` in `engine.js`).
+A turn-based investing game. Pick one of eight roles, invest your pay, open your own hedge fund, and race to $1 billion before age 70. Your score is the age you get there.
 
-## History
+## What moves a stock
 
-Each turn, `actions` in `engine.js` compares your holdings with a picture taken when the turn began, so the log keeps your real moves and ignores anything you undid. The History button charts your wealth or any stock with those moves marked.
+Each move is the sum of six layers (see `decide` in `engine.js`). The game shows them for every company under "All the numbers".
 
-## Saving
+- **The market:** the real market return for that half-year, times how sensitive the stock is
+- **Its industry:** where the industry is in its own cycle, plus interest rates, inflation and home prices
+- **Profits against forecasts:** driven by a hidden "pulse" that news, insiders and the last report hint at
+- **Cheap or expensive:** measured on a normal year's profits, so companies at a peak aren't really cheap
+- **Mood:** recent winners keep going for a while, and loved stocks fall hard
+- **Luck:** the biggest part for one stock over six months
 
-The game in progress, your fastest billion and the stats from every finished game are kept in the browser's localStorage, so they stay on one device. `summary` in `engine.js` boils each finished game down for the stats page.
-
-## How a stock's return is decided
-
-return = economy + clues + luck (see `moveStocks` in `engine.js`)
-
-- Economy: the real market return for that stretch x the stock's beta, plus its industry's driver (inflation, interest rates or home prices)
-- Clues: cheap or expensive for its growth, plus the hidden value of its news, minus a penalty for high debt when rates are high
-- Luck: random, with a different size for each company, plus a 3% chance of a disaster
+Real history is cut into stretches and put in a new order each game. A recession leads to a recovery, and interest rates don't jump between stretches.
 
 ## Files
 
-- `index.html`: what you see and tap
-- `engine.js`: the rules of the game, with no page code
-- `font.woff2`: Mona Sans, under the open license in `font-license.txt`
-- `scripts/sample_game.js`: plays the winning game shown on the front page
-- `history.js`: real six-month market history the game shuffles
+- `index.html`, `style.css`, `app.js`: what you see and tap
+- `engine.js`: the rules, with no page code
+- `companies.js`: 525 made-up companies in 21 industries, and the headlines
+- `roles.js`: the words and colors for each role
+- `race.js`: the computer players in the front page race
+- `history.js`, `months.js`: real market history, made by the scripts in `scripts/`
 - `tests/engine.test.js`: checks the rules. Run `node --test`
-- `scripts/simulate.js`: plays thousands of games to check balance. Run `node scripts/simulate.js 1000`
-- `scripts/build_history.py`: makes `history.js` from the raw data
+- `scripts/simulate.js`: plays many games to check balance. Run `node scripts/simulate.js 200`
+- `font.woff2`: Mona Sans, under the open license in `font-license.txt`
 
-To play it on your computer, open `index.html`.
+To play it on your computer, open `index.html`. Games and stats save in the browser, on one device.
 
 Data: stock returns, inflation and interest rates from Robert Shiller (via github.com/datasets/s-and-p-500).
-Home prices from the FHFA House Price Index (via github.com/datasets/house-prices-us).
+Home prices from the FHFA House Price Index (via github.com/datasets/house-prices-us). Recession dates from the NBER.
 Shiller's site doesn't state a licence, so check the terms before using the stock data for anything commercial.
+Between two half-years, charts of the market and interest rates use the real months. Charts of made-up companies fill in a made-up path.
