@@ -660,12 +660,20 @@ const Engine = (() => {
       held: recap.moves.filter((m) => (g.fund ? m.bet : m.value)).map((m) => [m.name, g.fund ? m.bet : m.value, m.total]) });
     g.recap = recap;
     if (g.cash < -RULES.cardLimit) g.over = "broke";
-    else if (recap.after >= RULES.win) g.over = "billion";
+    else if (recap.after >= RULES.win && !g.wonAt) { g.over = "billion"; g.wonAt = g.turn; }
     else if (g.turn >= RULES.turns) g.over = "retired";
-    if (!g.over) { for (const c of g.companies) c.fresh = false; replace(g, left); newListings(g); newClues(g); }
+    if (!g.over) nextTurn(g, left);
     g.then = picture(g); g.homeLog = [];
     if (g.auto && !g.over) autoFollow(g);
     return g;
+  }
+  const nextTurn = (g, left) => { for (const c of g.companies) c.fresh = false; replace(g, left); newListings(g); newClues(g); };
+  // You won, and you want to see how far it goes. The win stays in your stats whatever happens next.
+  function keepGoing(g) {
+    if (g.over !== "billion" || g.turn >= RULES.turns) return false;
+    g.over = null; g.wonAt = g.wonAt || g.turn;
+    nextTurn(g, g.companies.filter((c) => ["bust", "bought"].includes(g.next.stocks[c.name]?.event)));
+    g.then = picture(g); if (g.auto) autoFollow(g); return true;
   }
 
   function retire(g) { if (g.over) return false; g.over = "retired"; return true; }
@@ -675,7 +683,8 @@ const Engine = (() => {
     let picks = 0, right = 0;   // a pick is right if it beat the market that turn (or lagged it, when you bet against)
     for (const l of g.log || []) for (const [n, amount, moved] of l.held) { if (isWide(n)) continue; picks++; if (amount > 0 ? moved > l.market : moved < l.market) right++; }
     const call = (c) => c && { name: c.name, dollars: Math.round(c.dollars), moved: c.moved, bet: c.bet };
-    return { id: g.seed + "-" + g.turn, job: g.job, how: g.over, age: age(g), worth: Math.round(netWorth(g)), opened: g.fund ? age(g, g.fund.opened) : null,
+    const at = g.wonAt || g.turn;   // one entry a game, even if you played on after winning
+    return { id: g.seed + "-" + at, job: g.job, how: g.wonAt ? "billion" : g.over, age: age(g, at), worth: Math.round(g.wonAt ? Math.max(...g.path) : netWorth(g)), opened: g.fund ? age(g, g.fund.opened) : null,
       fund: g.fund ? [+(g.fund.track * 100).toFixed(1), +(g.fund.index * 100).toFixed(1)] : null, picks, right, best: call(g.best), worst: call(g.worst) };
   }
   function yearsLived(g) {
@@ -685,7 +694,7 @@ const Engine = (() => {
   }
   const money = (x) => (x < 0 ? "\u2212$" : "$") + Math.abs(Math.round(x)).toLocaleString("en-US");
 
-  return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, endTurn, openFund, canOpen, retire,
+  return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, endTurn, keepGoing, openFund, canOpen, retire,
     choices, setFocus, setCover, coverage, forecast, rumors, shopProfit, shopCost, shopWorth, openShop, sellShops, fixHome, fixCost, RENTS, setRent, borrow, cashOut, cutRate, cutCost, canCut, downPay, hire, payroll, teamCost,
     trade, setWeight, weight, clearAll, evenOut, investCash, followCalls, setAuto, investable, limit, isWide, bets, fundSize, raiseQuote, moveMoney,
     buyHome, listHome, homeCost, homeBlock, homeIncome, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, normal, cover, levelOf, longRun, byName, period, phaseOf, bondReturn,
