@@ -124,7 +124,7 @@ function roles() {
 // Everything on the detail page, boiled down to the few things worth knowing. The strongest one shows on the row.
 function standouts(c) {
   const norm = E.normal(g, c), pct1 = Math.abs((Math.exp(norm) - 1) * 100).toFixed(0), pe = E.pe(c), value = Math.log((8 + 1.2 * Math.max(-2, c.expect)) / pe) + norm, cov = E.cover(g, c), out = [], add = (s, short, why) => out.push({ s, short, why });
-  const call = g.calls[c.name]; if (call) add(9, call.up ? "Should beat the market" : "Should lag the market", `${call.who === "you" ? "Your own view" : "Your research"} says so. It's right about ${Math.round(call.right * 10)} times in 10.`), out[0].tone = call.up ? "up" : "down";
+  const call = g.calls[c.name]; if (call) add(9, call.up ? "Should beat the market" : "Should lag the market", `${call.deep ? "You dug into this one, so it's" : `${call.who === "you" ? "Your own view" : "Your research"} says so. It's`} right about ${Math.floor(call.right * 10)} times in 10.`), out[0].tone = call.up ? "up" : "down";
   if (E.rumors(g)?.includes(c.name)) add(10, "May be bought soon", "You heard a rumor. About half of them come true, and the price usually jumps a quarter or more.");
   if (cov < 2.2) add(4 - cov, cov < 1.3 ? "May not pay its lenders" : "Deep in debt", `Its profits cover its interest ${cov.toFixed(1)} times. In a bad stretch, it could go bankrupt.`);
   if (norm > 0.22) add(norm * 2.6, "Profits near a peak", `They're ${pct1}% above a normal year. Good times don't last, so its P/E looks lower than it should.`);
@@ -161,7 +161,7 @@ function control(n) {
 }
 // A row says what it is, how it did, and how much you have. Everything else is one tap away.
 const cell = (n, mv, does, tone2 = "") => `<div class="co ${side === "co:" + n ? "sel" : ""}" data-key="${n}"><div class="hd"><button class="nm" data-side="co:${n}" aria-expanded="${side === "co:" + n}">${n}</button><span class="mv">${mv}</span></div><span class="clue ${tone2}">${does}</span>${control(n)}${sizing === n && side !== "co:" + n ? presets(n) : ""}</div>`;
-function coCell(c) { const s = standouts(c)[0], say = s && s.s >= 9 ? s : null; return cell(c.name, c.last === undefined || c.fresh ? '<span class="soft">New</span>' : col(c.last), `<span class="nw">P/E ${E.pe(c).toFixed(0)},</span> <span class="nw">revenue ${pct(E.salesGrowth(g, c) / 100)}</span>${say ? `<b class="${say.tone || ""}">${say.short.replace(" the market", " market")}</b>` : ""}`); }
+function coCell(c) { const s = standouts(c)[0], say = s && s.s >= 9 ? s : null; return cell(c.name, c.last === undefined || c.fresh ? '<span class="soft">New</span>' : col(c.last), `<span class="nw">P/E ${E.pe(c).toFixed(0)},</span> <span class="nw">revenue ${pct(E.salesGrowth(g, c) / 100)}</span>${say ? `<b class="${say.tone || ""}">${g.calls[c.name]?.deep ? `Checked, ${say.tone === "up" ? "should beat" : "should lag"}` : say.short.replace(" the market", " market")}</b>` : ""}`); }
 const pair = (cells) => `<div class="pair">${cells.map(([n, html], i) => html + (side === "co:" + n ? company(n, i % 2 === 1) : "")).join("")}</div>`;
 const are = (d) => (/s$/.test(d) ? "are" : "is"), supply = { Short: "few", "Too much coming": "too many", Balanced: "some" };
 const cycleLine = (k) => { const s = g.sectors[k], I = ind(k); return `${cap(I.demand)} ${are(I.demand)} ${s.demand.toLowerCase()}, with ${supply[s.supply]} ${I.supply}`; };
@@ -169,21 +169,21 @@ const cycleLine = (k) => { const s = g.sectors[k], I = ind(k); return `${cap(I.d
 // ---------- the game: invest tab ----------
 const WHAT = {   // what each choice does, in one breath. What it pays is worked out separately.
   fair: () => "Your customers stay.", low: () => "Customers come and stay, so you earn more later.", high: () => "More money now, but customers leave.",
-  safe: () => "A small bonus, almost guaranteed.", big: () => "A $26,000 bonus if it works. About 4 in 10 do.", listen: () => "No bonus, but you hear which companies may get bought.",
+  safe: () => "A small bonus, almost guaranteed.", big: () => "The fee grows every round, but the deal can fall apart.", listen: () => "No bonus, but you hear which companies may get bought.",
   loans: () => "Borrowing costs your fund less.", economy: () => "Know if the market is headed up or down, 9 times in 10.", rates: () => "Know where interest rates are headed, 9 times in 10.", inflation: () => "Know where inflation is headed, 9 times in 10.",
   sell: () => "Commission on top of your pay.", meet: () => "Less pay now, but a bigger fund later.", raise: () => "About 5% more money comes into your fund.", calm: () => "Half as many investors leave after a bad stretch.",
   show: () => "Commission on top of your pay.", scout: () => "Buildings cost you 7% less.", rent: () => "12% more rent, and fewer repairs.",
-  hospital: () => "Just your pay.", extra: () => "The most pay.", trials: () => "Less pay, but you get picks on biotech and health stocks.", clinic: () => "Some steady pay.",
+  hospital: () => "Just your pay.", extra: () => "The most pay.", trials: () => "Less pay, but you get picks on biotech and health, and read one trial early.", clinic: () => "Some steady pay.",
   classes: () => "A bit more pay.", mentor: () => `Every 4 students become a free researcher later. You have ${g.students}.` };
 const nice = (x) => $(Math.round(x / 500) * 500);
 function pays(f) {   // about what a choice would pay this turn
   const up = g.costs / (E.JOBS[g.job].costs || E.RULES.costs), p = g.pay;
-  if (g.job === "owner") return g.shop ? `About ${nice(E.shopProfit({ ...g, focus: f }))}` : "";
+  if (g.job === "owner") { const p = g.shop ? E.shopPay({ ...g, focus: f }) : 0; return p > 1e6 ? `About ${short(p)}` : p ? `About ${nice(p)}` : ""; }
+  if (f === "big") return g.deal ? `Fee is ${short(E.dealFee(g))} now` : "";
   if (g.fund) return f === "clinic" ? `About ${nice(p * E.JOBS.doctor.parttime)}` : f === "trials" ? "No pay" : "";
-  if (f === "big") return `${nice(p)}, or ${nice(p + 26000 * up)}`;
   return `About ${nice(({ safe: p + 4500 * up, sell: p + 5500 * up, meet: p - 1500 * up, show: p + 5000 * up, extra: p * 1.25, trials: p * 0.9, classes: p + 2800 * up })[f] || p)}`;
 }
-const SHORT = { fair: "Charge normal prices", low: "Charge less", high: "Charge more", safe: "Do small deals", big: "Chase one huge deal", listen: "Hunt for rumors", loans: "Get cheaper loans", economy: "Study the economy", rates: "Study interest rates", inflation: "Study inflation", sell: "Close deals", meet: "Meet clients", raise: "Find investors", calm: "Calm investors", show: "Show homes", scout: "Hunt for bargains", rent: "Look after tenants", hospital: "Work normal hours", extra: "Take extra shifts", trials: "Read drug trials", clinic: "See patients", classes: "Teach extra classes", mentor: "Mentor students" };
+const SHORT = { fair: "Charge normal prices", low: "Charge less", high: "Charge more", safe: "Do small deals", big: "Work on a huge deal", listen: "Hunt for rumors", loans: "Get cheaper loans", economy: "Study the economy", rates: "Study interest rates", inflation: "Study inflation", sell: "Close deals", meet: "Meet clients", raise: "Find investors", calm: "Calm investors", show: "Show homes", scout: "Hunt for bargains", rent: "Look after tenants", hospital: "Work normal hours", extra: "Take extra shifts", trials: "Read drug trials", clinic: "See patients", classes: "Teach extra classes", mentor: "Mentor students" };
 const co = (n) => `<button class="link" data-side="co:${n}">${n}</button>`;
 function known() {   // the one line your role tells you this turn
   const f = E.forecast(g), r = E.rumors(g);
@@ -201,8 +201,10 @@ function todo() {
   if (list.length) { const p = pays(g.focus); add(`${g.fund ? "You" : "Your job"}: ${lower(SHORT[g.focus])}`, p || WHAT[g.focus](), `<button class="btn" data-tab="work">Change</button>`); }
   if (info) rows.push(`<li><div><span class="ink">${info}</span></div></li>`);
   const auto = `<button class="btn switch" role="switch" data-act="auto" aria-checked="${!!g.auto}"><i aria-hidden="true"></i>Auto-follow</button>`;
+  const tip = jobTip(), left = E.digsLeft(g); if (tip) add(...tip);
   if (up.length) add(g.auto ? `Following ${up.length} ${up.length === 1 ? "pick" : "picks"} for you` : `${up.length} ${up.length === 1 ? "pick" : "picks"} this turn`, up.map((c, i) => `<span class="nw">${co(c.name)}${i < up.length - 1 ? "," : ""}</span>`).join(" "), g.auto ? auto : `<div class="btns"><button class="btn main" data-act="calls">Follow the picks</button>${auto}</div>`);
   else if (g.auto) add("No picks this turn", E.coverage(g) || Object.keys(g.calls).length ? "Your research likes nothing right now" : "Hire a researcher to get picks", auto);
+  if (left > 0) rows.push(`<li><div><b>Dig into ${left} ${left === 1 ? "company" : "companies"}</b><span>Open a stock and press Dig deeper. Those picks are right more often.</span></div></li>`);
   if (spare) add(`${short(g.cash)} to invest`, "Split it across what you own", `<button class="btn" data-act="cash">Invest it</button>`);
   return rows.length ? `<ul class="todo">${rows.join("")}</ul>` : "";
 }
@@ -230,15 +232,82 @@ function owned(h) {
 function property() {
   const inc = g.homes.reduce((a, h) => a + E.homeIncome(h, g.job === "agent" && g.focus === "rent" ? 1.12 : 1), 0), part = Math.max(0, inc / g.costs), next = E.PLACES.find((p) => p.big && E.netWorth(g) < p.needs), eq = E.homeValue(g) - E.debt(g);
   return `<div class="free"><div class="r"><h2>${part >= 1 ? "Your rent covers your whole life" : g.homes.length ? `Your rent covers ${Math.round(part * 100)}% of your living costs` : "Make rent cover your living costs"}</h2>${g.homes.length ? `<span>${short(eq)} is yours</span>` : ""}</div><div class="meter"><i style="width:${Math.min(100, part * 100)}%"></i></div><p class="soft">Rent keeps coming when stocks crash, and you can borrow against a building to invest more.${next ? ` ${next.name}s open up at ${short(next.needs)}.` : ""}</p></div>
-  ${g.homes.length ? `<div class="tiles">${g.homes.map(owned).join("")}</div>` : ""}<h2 class="sale">For sale</h2><div class="tiles">${g.listings.map(forSale).join("")}</div>`;
+  ${g.homes.length ? `<div class="tiles">${g.homes.map(owned).join("")}</div>` : ""}<h2 class="sale">For sale</h2><div class="tiles">${g.listings.map(forSale).join("")}</div>${sites()}`;
 }
 
 // ---------- the game: job or firm tab ----------
+// One button for anything your job can do. args go straight to the rule with that name.
+const jb = (label, fn, args = [], off = false, main = false) => `<button class="btn ${main ? "main" : ""}" data-job="${fn}" data-args='${JSON.stringify(args).replace(/'/g, "&#39;")}' ${off ? "disabled" : ""}>${label}</button>`;
+const tile = (h, body, btns = "", right = "", on = false) => `<div class="tile ${on ? "on" : ""}" data-key="${h}"><div class="r"><h3>${h}</h3>${right ? `<b>${right}</b>` : ""}</div>${body}${btns ? `<div class="btns">${btns}</div>` : ""}</div>`;
+const pays2 = (label, cost, fn, args = []) => (g.fund && g.cash < cost && g.fund.mine >= cost - g.cash ? `<button class="btn" data-move="${-Math.ceil(cost - g.cash + 1)}">Take ${short(cost - g.cash)} out of your fund first</button>` : jb(`${g.cash < cost ? "Needs" : label} ${short(cost)}`, fn, args, g.cash < cost, true));
+const three = (label, fn, key, now, opts) => `<div class="seg" role="group" aria-label="${label}">${opts.map(([v, n]) => `<button data-job="${fn}" data-args='${JSON.stringify(key === null ? [v] : [key, v])}' aria-pressed="${now === v}">${n}</button>`).join("")}</div>`;
+const FEATURE = {
+  owner: () => {
+    const s = g.shop; if (!s) return ""; const P = E.shopParts(g), S = E.SHOP, own = E.shopOwn(g), left = Object.keys(S.ups).filter((k) => !(s.ups || []).includes(k)), t = [], stage = s.listed ? 3 : s.stores !== undefined ? 2 : s.cities ? 1 : 0, cities = s.cities || 0;
+    t.push(tile("Your profit every six months", `<p><b class="big1 ${tone(E.shopPay(g))}">${short(E.shopPay(g))}</b></p><p>${[`${s.n} ${s.n === 1 ? "shop" : "shops"} ${short(P.shops)}`, cities ? `${cities} more ${cities === 1 ? "city" : "cities"} ${short(P.cities)}` : "", s.stores !== undefined ? `${s.stores} franchises ${short(P.fees)}` : ""].filter(Boolean).join(", ")}.${own < 1 ? ` You own ${Math.round(own * 100)}%.` : ""} Customers are at ${Math.round(s.customers * 100)}% of normal.</p>`, "", "", true));
+    if (s.n < S.max) t.push(tile("Open another shop", `<p>A manager runs it, and it adds about ${$(S.each * S.fade ** (s.n - 1) * g.costs / E.RULES.costs * s.customers)} every six months.</p>`, pays2("Open for", E.shopCost(g), "openShop")));
+    if (left.length) { const k = left[0], u = S.ups[k]; t.push(tile(u.name, `<p>${u.does}${left.length > 1 ? ` Next after this: ${lower(S.ups[left[1]].name)}.` : ""}</p>`, pays2("Buy for", E.upCost(g, k), "buyUp", [k]))); }
+    if (!E.canCity(g)) t.push(tile("Open in other cities", `<p>You need ${S.city.needs} shops first. You have ${s.n}.</p>`));
+    else if (cities < S.city.max) t.push(tile("Open in a new city", `<p>A group of shops with its own manager. It adds about ${short(E.cityEach(g) * g.costs / E.RULES.costs * s.customers)} every six months.</p>`, pays2("Open for", E.cityCost(g), "openCity")));
+    if (E.canCity(g) && s.stores === undefined) t.push(E.canFranchise(g) ? tile("Sell franchises", "<p>Other people open stores with your name and pay you a fee for each one. They grow by themselves.</p>", pays2("Start for", E.franchiseCost(g), "franchise")) : tile("Sell franchises", `<p>You need ${S.franchise.needs} other cities first. You have ${cities}.</p>`));
+    if (s.stores !== undefined && s.stores < S.franchise.max) t.push(tile("How fast to grow", `<p>${s.pace === "fast" ? "New stores open quickly, but the quality slips and customers leave." : "New stores open slowly, and customers stay happy."}</p>${three("How fast to grow", "setPace", null, s.pace, [["steady", "Steady"], ["fast", "Fast"]])}`, "", `${s.stores} stores`));
+    if (s.stores !== undefined && !s.listed) t.push(E.canList(g) ? tile("Go public", `<p>Sell part of the business on the stock market and keep running it. Today the market would value all of it at ${short(E.shopPrice(g, true))}. Low interest rates make it worth more.</p>`, jb("Sell 20%", "listShop", [0.2], false, true) + jb("Sell 40%", "listShop", [0.4])) : tile("Go public", `<p>You need ${short(S.list.needs * g.costs / E.RULES.costs)} of profit every six months. You make ${short(E.shopProfit(g, 0.25))}.</p>`));
+    if (s.listed) t.push(tile("Your public company", `<p>You own ${Math.round(own * 100)}%, worth ${short(E.shopWorth(g))}. The price moves with your profits and with interest rates.</p>`, own >= 0.15 ? jb(`Sell 10% for ${short(E.shopPrice(g) * 0.098)}`, "sellShare") : "", short(E.shopPrice(g))));
+    else if (g.fund) t.push(tile("Sell the business", `<p>Someone would pay you ${short(E.shopWorth(g))} for all of it today.</p>`, jb("Sell it all", "sellShops")));
+    return `<h2>Your business</h2><ol class="steps">${["Shops", "Other cities", "Franchises", "Public company"].map((n, i) => `<li ${i === stage ? 'aria-current="step"' : i < stage ? 'class="did"' : ""}>${n}</li>`).join("")}</ol><div class="tiles">${t.join("")}</div>`;
+  },
+  doctor: () => {
+    if (g.focus !== "trials") return E.choices(g).length ? `<h2>Drug trials</h2><p class="lead2">Choose Read drug trials to look at one before its results come out.</p>` : "";
+    const T = g.trials || [], says = E.verdict(g), sw = 2 * E.TUNE.trial.swing;
+    return `<h2>Drug trials due in the next six months</h2><p class="lead2">${T.length ? `You can read one of them early. You're right about ${Math.round(E.TUNE.trial.right * 10)} times in 10.` : "None are due this time."}</p><div class="tiles">${T.map((t) => { const mine = g.study === t.n; return tile(t.n, `<p>Testing ${t.drug}. It works about ${Math.round(t.odds * 100)}% of the time.</p><p>The stock moves about <b class="up">+${Math.round(sw * (1 - t.odds) * 100)}%</b> if it works and <b class="down">${minus}${Math.round(sw * t.odds * 100)}%</b> if it fails.</p>${mine ? `<p><b class="${says ? "up" : "down"}">${says ? "The data looks good" : "The data looks bad"}</b></p>` : ""}`, (mine ? "" : jb("Read this one", "study", [t.n], !!g.study, true)) + `<button class="btn" data-side="co:${t.n}">See the stock</button>`, "", mine); }).join("")}</div>`;
+  },
+  analyst: () => {
+    const r = g.report, rep = g.rep || 0, T = E.TUNE.report;
+    return `<h2>Your reports</h2><p class="lead2">Put your name on one stock for a year. ${g.fund ? "If you're right, new investors come to you." : "If you're right, you get a bonus and people remember you when you open your fund."} If you're wrong, your reputation drops.</p><div class="tiles">${tile("Your reputation", `<p>${rep > 0 ? `People trust you. Investors bring about ${rep * 8}% more money.` : rep < 0 ? `People doubt you. Investors bring about ${-rep * 8}% less money.` : "Nobody knows you yet."}</p>`, "", rep > 0 ? `+${rep}` : rep < 0 ? minus + -rep : "0", rep > 0)}
+    ${r ? tile(`${r.n} will ${r.up ? "beat" : "lag"} the market`, `<p>So far it's <b class="${tone((r.ahead - 1) * (r.up ? 1 : -1))}">${Math.abs((r.ahead - 1) * 100).toFixed(0)}% ${r.ahead >= 1 ? "ahead of" : "behind"} the market</b>. Settled in ${r.left * 6} months.</p>`, `<button class="btn" data-side="co:${r.n}">See the stock</button>`, "", true) : tile("Publish a report", `<p>Pick a stock, then say if it will beat the market or lag it over the next year.</p><label class="sr" for="rep">Stock</label><select id="rep">${g.companies.map((c) => `<option ${c.name === repOn ? "selected" : ""}>${c.name}</option>`).join("")}</select>`, `<button class="btn main" data-act="repup">It will beat the market</button><button class="btn" data-act="repdown">It will lag</button>`)}</div>`;
+  },
+  bank: () => {
+    const d = g.deal; if (!d) return ""; if (g.focus !== "big") return `<h2>A huge deal is waiting</h2><p class="lead2">${d.n}. Choose Work on a huge deal to take it on.${d.round ? " If you don't keep working on yours, another bank takes it." : ""}</p>`;
+    const fee = E.dealFee(g), lives = E.dealLives(g);
+    return `<h2>Your deal</h2><p class="lead2">${d.n}.</p><div class="tiles">${tile(`Round ${d.round + 1} of ${E.TUNE.deal.rounds}`, `<p>Pushing for more makes the fee ${E.TUNE.deal.grow} times bigger, but the deal falls apart about ${Math.round((1 - lives) * 10)} times in 10. Closing is safer. Deals fail more often in a bad economy.</p>${d.round + 1 < E.TUNE.deal.rounds ? three("What to do", "setDeal", null, d.plan, [["push", `Push for ${short(fee * E.TUNE.deal.grow)}`], ["close", `Close for ${short(fee)}`]]) : "<p><b>This is the last round. The deal closes this turn, or it doesn't.</b></p>"}`, "", short(fee), true)}</div>`;
+  },
+  economist: () => {
+    const m = g.macro || {}, base = (g.fund ? E.fundSize(g) : E.investable(g)) * E.TUNE.macro.stake * E.TUNE.macro.win, p = E.recessionOdds(g), f = E.forecast(g), bet = (k, h, q, no) => tile(h, `<p>${q}</p>${three(h, "setMacro", k, m[k] || 0, no)}`, "", "", !!m[k]);
+    return `<h2>Bet on the economy</h2><p class="lead2">Each bet wins or loses about ${short(base)}${g.fund ? " for your fund" : ""}. If the number holds steady, you lose the bet.</p><div class="tiles">${bet("rates", "Interest rates", `Your forecast says they'll ${f.rates.say}${f.rates.sure ? ", and you studied this one" : ""}.`, [[-1, "Fall"], [0, "No bet"], [1, "Rise"]])}${bet("inflation", "Inflation", `Your forecast says it'll ${f.inflation.say}${f.inflation.sure ? ", and you studied this one" : ""}.`, [[-1, "Fall"], [0, "No bet"], [1, "Rise"]])}${p >= 0.1 ? bet("recession", "Recession", `Comes about ${Math.round(p * 10)} times in 10 from here. If it does, you win ${short(base * 0.9 * (1 - p) / p)}.`, [[0, "No bet"], [1, "It's coming"]]) : tile("Recession", "<p>Almost never comes straight after good times, so nobody will take the bet right now.</p>")}</div>`;
+  },
+  sales: () => {
+    const on = g.focus === (g.fund ? "raise" : "meet"), L = g.leads || [], C = g.clients || [];
+    return `<h2>${g.fund ? "People who could join your fund" : "People you're getting to know"}</h2><p class="lead2">${on ? `Meet someone ${E.TUNE.client.meets} times and they ${g.fund ? "put money in your fund" : "promise you money for the day you open your fund"}.` : `Choose ${SHORT[g.fund ? "raise" : "meet"]} to spend your time on them.`} Each one has a rule. Break it and they leave.</p><div class="tiles">${L.map((l) => tile(l.n, `<p>${E.WISHES[l.wish]}.</p><p>Met ${l.met} of ${E.TUNE.client.meets} times.</p>${on && g.lead === l.n ? "<p><b class=\"up\">You're meeting them next</b></p>" : ""}`, on && g.lead !== l.n ? jb("Meet them next", "setLead", [l.n]) : "", short(E.leadSize(g, l)), g.lead === l.n && on)).join("")}</div>${C.length ? `<h2>${g.fund ? "Your clients" : "Promised to you"}</h2><ul class="own1">${C.map((c) => `<li><b>${c.n}</b><span>${E.WISHES[c.wish]}</span><b>${short(c.size)}</b></li>`).join("")}</ul>` : ""}`;
+  },
+  teacher: () => {
+    const P = g.pitches || [], M = g.startups || [];
+    return `<h2>Your old students</h2><p class="lead2">${g.students ? `You've mentored ${g.students}. ` : "Mentor students and some will start companies. "}Most startups fail. A few pay back many times over, so back several small ones.</p><div class="tiles">${P.map((p) => tile(p.n, `<p>Starting ${p.idea}.${p.star ? " <b class=\"up\">One of the best students you ever had.</b>" : ""}</p>`, pays2("Put in", p.ask, "backStartup", [p.id]), "", p.star)).join("") || tile("Nobody is asking right now", "<p>The more students you mentor, the more often one comes to you.</p>")}</div>${M.length ? `<h2>Companies you backed</h2><ul class="own1">${M.map((s) => `<li><b>${s.n}</b><span>${cap(s.idea)}, ${s.age < 2 ? "just started" : `${(s.age / 2).toFixed(s.age % 2 ? 1 : 0)} years in`}</span><b>${short(s.paid)}</b></li>`).join("")}</ul>` : ""}`;
+  },
+};
+let repOn = null;   // the stock picked for the next report
+const feature = () => { const f = FEATURE[g.job], h = f ? f() : ""; return h ? `<div class="feat">${h}</div>` : ""; };
+function sites() {   // real estate agents can put up their own buildings
+  if (g.job !== "agent") return ""; const S = g.sites || [], T = E.TUNE.site, full = S.length >= T.most, w = E.netWorth(g), list = E.SITES.map((s, i) => [s, i]), open = list.filter(([, i]) => w >= E.siteNeeds(g, i)).slice(-2), next = list.find(([, i]) => w < E.siteNeeds(g, i));
+  return `<h2 class="sale">Build your own</h2><p class="lead2">Put down ${T.down * 100}% and the bank lends the rest. It takes ${T.turns * 6} months, and it's usually worth about ${Math.round((T.gain - 1) * 100)}% more than it cost. It can run over budget, and home prices can fall while you build.</p><div class="tiles">${S.map((s) => tile(E.SITES[s.i].name, `<p>Ready in ${s.left * 6} months. Should be worth ${short(s.value)}.</p><div class="meter"><i style="width:${(T.turns - s.left) / T.turns * 100}%"></i></div>`, "", short(s.cost), true)).join("")}${full ? "" : open.map(([s, i]) => tile(s.name, `<p>Costs ${short(E.siteCost(g, i))} to build.</p>`, pays2("Put down", E.siteCost(g, i) * T.down, "startSite", [i]))).join("")}${!full && next ? tile(next[0].name, `<p>Opens up when you're worth ${short(E.siteNeeds(g, next[1]))}.</p>`) : ""}</div>`;
+}
+// The one thing your job is waiting on, shown on the main page
+function jobTip() {
+  const go = (t, sub, label = "Look", tab = "work") => [t, sub, `<button class="btn" data-tab="${tab}">${label}</button>`], s = g.shop;
+  if (g.job === "doctor" && E.canStudy(g)) return go("Read a drug trial", `${g.trials.length} ${g.trials.length === 1 ? "is" : "are"} due in the next six months`, "Choose");
+  if (g.job === "analyst" && !g.report) return go("Publish a report", "Put your name on one stock for a year", "Choose");
+  if (g.job === "bank" && g.focus === "big" && g.deal) return go(`Your deal is worth ${short(E.dealFee(g))}`, g.deal.plan === "push" ? "You're pushing for more" : "You're closing it now", "Change");
+  if (g.job === "economist" && !Object.values(g.macro || {}).some(Boolean)) return go("Bet on the economy", "Use your forecast on interest rates or inflation");
+  if (g.job === "sales" && g.lead && g.focus === (g.fund ? "raise" : "meet")) return go(`Meeting ${g.lead}`, "They could bring money to your fund", "Change");
+  if (g.job === "teacher" && g.pitches?.length) return go(g.pitches.length > 1 ? "Two old students need money" : `${g.pitches[0].n} needs money`, `For ${g.pitches[0].idea}${g.pitches.length > 1 ? `, and ${g.pitches[1].idea}` : ""}`);
+  if (g.job === "owner" && s) { const c = [[E.canList(g), "You can take your business public"], [E.canFranchise(g) && s.stores === undefined && g.cash >= E.franchiseCost(g), "You can start selling franchises"], [E.canCity(g) && (s.cities || 0) < E.SHOP.city.max && g.cash >= E.cityCost(g), "You can open in a new city"], [s.n < E.SHOP.max && g.cash >= E.shopCost(g), "You can open another shop"]].find((x) => x[0]); if (c) return go(c[1], "Grow the business"); }
+  if (g.job === "agent" && (g.sites || []).length < E.TUNE.site.most && E.SITES.some((_, i) => E.netWorth(g) >= E.siteNeeds(g, i) && g.cash >= E.siteCost(g, i) * E.TUNE.site.down)) return go("You can put up a building", "Build it, then rent it out or sell it", "Look", "property");
+  return null;
+}
 function work() {
   const J = E.JOBS[g.job], list = E.choices(g), k = E.coverage(g), f = g.fund, c = Math.max(0, g.cash), out = [];
   if (list.length) out.push(`<h2>Pick one for the next six months</h2><p class="lead2">You keep doing it until you change it.</p><div class="pickone" role="radiogroup" aria-label="What to do for the next six months">${list.map(([x]) => { const on = g.focus === x, p = pays(x); return `<button role="radio" data-focus="${x}" aria-checked="${on}"><i aria-hidden="true"></i><span><b>${SHORT[x]}</b>${p ? `<strong>${p}</strong>` : ""}<small>${WHAT[x]()}</small></span><em>${on ? "Doing this" : "Pick this"}</em></button>`; }).join("")}</div>`);
   if (g.job === "teacher" && f) out.push(`<p class="lead2">Your pension pays ${$(f.outside > 0 ? g.pay * J.pension : g.pay)} every six months.${g.students >= 4 ? ` Your old students cover ${Math.min(3, Math.floor(g.students / 4))} of your research industries for free.` : ""}</p>`);
-  if (g.shop) out.push(`<h2>Your ${g.shop.n > 1 ? g.shop.n + " shops" : "shop"}</h2><div class="tiles" style="margin:12px 0 30px"><div class="tile"><p>Profit every six months</p><div class="r"><b class="${tone(E.shopProfit(g))}" style="font-size:26px">${$(E.shopProfit(g))}</b></div><p>Customers are at ${Math.round(g.shop.customers * 100)}% of normal.</p></div>${g.shop.n < E.SHOP.max ? `<div class="tile"><h3>Open another shop</h3><p>A manager runs it, and it adds about ${$(E.SHOP.each * E.SHOP.fade ** (g.shop.n - 1) * g.costs / E.RULES.costs * g.shop.customers)} of profit every six months.</p><div class="btns"><button class="btn main" data-act="shop" ${g.cash < E.shopCost(g) ? "disabled" : ""}>${g.cash < E.shopCost(g) ? "Needs" : "Open for"} ${$(E.shopCost(g))}</button></div></div>` : ""}${f ? `<div class="tile"><h3>Sell the business</h3><p>Someone would pay you ${short(E.shopWorth(g))} for all of it today.</p><div class="btns"><button class="btn" data-act="sellshops">Sell it all</button></div></div>` : ""}</div>`);
+  out.push(feature());
   if (k) out.push(`<h2>Pick ${k} ${k === 1 ? "industry" : "industries"} to research</h2><p class="lead2">You find out which of their stocks should beat the market. Picking another swaps out your oldest one. ${g.callLog[1] ? `Right ${g.callLog[0]} of ${g.callLog[1]} times so far.` : ""}</p><div class="chips" style="margin-bottom:30px">${Object.keys(g.sectors).map((s) => `<button data-cover="${s}" aria-pressed="${g.covered.includes(s)}">${ind(s).name}</button>`).join("")}</div>`);
   if (f) out.push(`<h2>Your team</h2><p class="lead2">Fees pay for them. Your fund paid you ${short(f.lastPay)} last time, after ${short(E.payroll(g))} for staff.</p><div class="tiles">${Object.entries(E.TEAM).map(([t, T]) => { const n = f.team[t], next = n < 3 ? E.teamCost(g, t, n + 1) - E.teamCost(g, t, n) : 0; return `<div class="tile ${n ? "on" : ""}"><div class="r"><h3>${T.name}</h3><span class="mini"><button data-hire="${t}" data-by="-1" ${n ? "" : "disabled"} aria-label="Let one go: ${T.name}">${minus}</button><b>${n}</b><button data-hire="${t}" data-by="1" ${n < 3 ? "" : "disabled"} aria-label="Hire one: ${T.name}">+</button></span></div><p>${T.does}${next ? ` The next one costs ${short(next)} every six months.` : ""}</p></div>`; }).join("")}</div>
   <h2>Your own money</h2><p class="lead2">Living costs are ${$(g.costs)} every six months. Your own money in the fund pays no fees.</p><div class="tiles"><div class="tile"><p>In cash</p><div class="r"><b class="${g.cash < g.costs ? "down" : ""}" style="font-size:24px">${short(g.cash)}</b></div><div class="btns"><button class="btn main" data-move="${c - Math.min(c, 3 * g.costs)}" ${c - 3 * g.costs < 1 ? "disabled" : ""}>Put spare cash in the fund</button></div></div><div class="tile"><p>In the fund</p><div class="r"><b style="font-size:24px">${short(f.mine)}</b></div><div class="btns"><button class="btn" data-move="${-f.mine / 2}" ${f.mine < 2 ? "disabled" : ""}>Take out half</button></div></div></div>`);
@@ -279,7 +348,7 @@ const phead = () => `<div class="phead"><button data-act="close">${narrow() ? "C
 const inList = (s) => /^(co|ind):/.test(s || "");
 const fact = (a, b, note = "") => `<div><small>${a}</small><b>${b}</b>${note ? `<small>${note}</small>` : ""}</div>`;
 const sign = (t) => (WORLD.GOOD.some((x) => x[0] === t) ? ["up", "Good sign"] : WORLD.BAD.some((x) => x[0] === t) ? ["down", "Bad sign"] : null);
-const unfold = (key, body, right = false) => `<section class="open ${right ? "right" : ""}" data-key="open-${key}" aria-label="${key} details"><button class="x" data-act="close" aria-label="Close ${key}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg></button>${body}</section>`;
+const unfold = (key, body, right = false) => `<section class="unfold ${right ? "right" : ""}" data-key="open-${key}" aria-label="${key} details"><button class="x" data-act="close" aria-label="Close ${key}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg></button>${body}</section>`;
 function company(n, right) {
   const c = E.byName(g, n), paid = !g.fund && g.hold[n] >= 1 ? g.paid[n] : 0, gain = paid ? g.hold[n] - paid : 0, mine = paid >= 1 ? `<p class="soft">You're <b class="${tone(gain / paid)}">${gain >= 0 ? "up" : "down"} ${tiny(Math.abs(gain))} (${pct(gain / paid)})</b> since you bought.</p>` : "";
   const chart = (head) => `<div>${head}<svg class="chart" id="price" role="img" aria-label="Price of ${n} over time"></svg>${mine}${presets(n)}</div>`;
@@ -287,7 +356,7 @@ function company(n, right) {
   const norm = E.normal(g, c), pe = E.pe(c), cov = E.cover(g, c), r = !c.fresh && g.recap?.moves.find((m) => m.name === n), s = standouts(c).slice(0, 3), max = r && Math.max(...Object.values(r.parts).map(Math.abs), 0.02), sg = c.news && sign(c.news), sales = E.salesGrowth(g, c);
   return unfold(n, `<p class="does">${c.does}</p><div class="facts basics">${fact("P/E", pe.toFixed(0), `${(pe * Math.exp(norm)).toFixed(0)} in a normal year`)}${fact("Revenue growth", pct(sales / 100), "Last year")}${fact("Profit growth", pct(c.expect / 100), "Expected next year")}${fact("Last profits", c.fresh ? "None yet" : Math.abs(c.beat) < 0.006 ? "As expected" : `<span class="${tone(c.beat)}">${c.beat > 0 ? "Beat" : "Missed"} by ${Math.abs(c.beat * 100).toFixed(1)}%</span>`, "Against forecasts")}</div>
   <div class="halves">${chart(`<div class="price"><b>$${c.price.toFixed(2)}</b>${c.last === undefined || c.fresh ? "" : `<span>${col(c.last)} in six months</span>`}</div>`)}
-  <div><ul class="sum3">${c.news ? `<li>${sg ? `<b class="${sg[0]}">${sg[1]}</b>` : "<b>News</b>"}${c.news}</li>` : ""}${s.map((x) => `<li><b class="${x.tone || ""}">${x.short}</b>${x.why}</li>`).join("") || (c.news ? "" : "<li>Nothing stands out right now.</li>")}</ul></div></div>
+  <div><ul class="sum3">${c.news ? `<li>${sg ? `<b class="${sg[0]}">${sg[1]}</b>` : "<b>News</b>"}${c.news}</li>` : ""}${s.map((x) => `<li><b class="${x.tone || ""}">${x.short}</b>${x.why}</li>`).join("") || (c.news ? "" : "<li>Nothing stands out right now.</li>")}</ul>${g.calls[n] && !g.calls[n].deep ? `<div class="btns">${jb(E.digsLeft(g) ? `Dig deeper, ${E.digsLeft(g)} left` : "No digging left this turn", "dig", [n], !E.digsLeft(g))}</div>` : ""}</div></div>
   <details id="deep" ${deep ? "open" : ""}><summary>All the numbers</summary><div class="facts three">${fact("Profits now", Math.abs(norm) < 0.03 ? "Normal" : `${Math.abs((Math.exp(norm) - 1) * 100).toFixed(0)}% ${norm >= 0 ? "above" : "below"} normal`)}${fact("Keeps from $100 of sales", "$" + c.margin, c.margin > 18 ? "Hard to compete with" : c.margin < 9 ? "Easy to copy" : "")}${fact("Profits cover interest", cov >= 50 ? "Almost no debt" : cov.toFixed(1) + " times", cov < 2.2 ? "That's risky" : "")}</div>
   <div class="halves"><div><h3>${ind(c.ind).name} profits</h3><svg id="cycle" class="chart" style="height:110px" role="img" aria-label="Industry profits over time"></svg><p class="soft">${cycleLine(c.ind)}. ${mover(c.ind)}</p></div>
   ${r ? `<div><h3>Why it moved ${pct(r.total)} last time</h3><ul class="bars">${Object.keys(LAYERS).map((k) => barLine(LAYERS[k][0], r.parts[k], max, pct(r.parts[k], 1), LAYERS[k][1])).join("")}</ul></div>` : ""}</div></details>`, right);
@@ -345,7 +414,7 @@ function end() {
 
 // ---------- history ----------
 const share = (w) => (Math.abs(w) < 0.001 ? "no bet" : `${Math.round(Math.abs(w) * 100)}% ${w > 0 ? "for" : "against"}`);
-const say = (a) => ({ buy: () => `Bought ${$(a.d)} of <b>${a.n}</b>`, sell: () => `Sold ${a.all ? "all of" : $(a.d) + " of"} <b>${a.n}</b>${a.all ? ` for ${$(a.d)}` : ""}`, bet: () => `<b>${a.n}</b>: from ${share(a.from)} to ${share(a.to)}`, fix: () => `Fixed up your ${a.n.toLowerCase()} for ${$(a.d)}`, borrow: () => `Borrowed ${$(a.d)} against your ${a.n.toLowerCase()}`, rate: () => `Got a lower rate on your ${a.n.toLowerCase()}`, home: () => `Bought a ${a.n.toLowerCase()} worth ${$(a.d)}`, sellhome: () => `Put your ${a.n.toLowerCase()} up for sale`,
+const say = (a) => ({ note: () => a.n, buy: () => `Bought ${$(a.d)} of <b>${a.n}</b>`, sell: () => `Sold ${a.all ? "all of" : $(a.d) + " of"} <b>${a.n}</b>${a.all ? ` for ${$(a.d)}` : ""}`, bet: () => `<b>${a.n}</b>: from ${share(a.from)} to ${share(a.to)}`, fix: () => `Fixed up your ${a.n.toLowerCase()} for ${$(a.d)}`, borrow: () => `Borrowed ${$(a.d)} against your ${a.n.toLowerCase()}`, rate: () => `Got a lower rate on your ${a.n.toLowerCase()}`, home: () => `Bought a ${a.n.toLowerCase()} worth ${$(a.d)}`, sellhome: () => `Put your ${a.n.toLowerCase()} up for sale`,
   shop: () => (a.d > 0 ? `Opened ${a.d === 1 ? "a shop" : a.d + " shops"}` : "Sold your shops"), money: () => (a.d > 0 ? `Moved ${short(a.d)} of your cash into the fund` : `Took ${short(-a.d)} of your own money out of the fund`), team: () => `${a.d > 0 ? "Hired" : "Let go"} ${Math.abs(a.d)} in ${E.TEAM[a.n].name.toLowerCase()}`, focus: () => `Changed what you do: ${lower(a.n || "")}`,
   open: () => `<b>Opened your fund</b> at ${Math.round(a.yearly * 100)}% a year and ${Math.round(a.profit * 100)}% of profits, with ${short(a.raised)} from investors` })[a.k]();
 const turnsPlayed = () => (g.over ? g.log : [...g.log, { t: g.turn, did: E.actions(g), now: true, fund: !!g.fund, held: [], events: [] }]);
@@ -396,7 +465,7 @@ function how() {
   ${card("price", "Cheap or expensive", "A low P/E can mean profits are about to drop. Check the P/E on a normal year's profits.", "A homebuilder looks cheap at its peak and expensive at its low")}
   ${card("mood", "Mood", "Winners often keep going for a while. Once everyone loves a stock, bad news hits it much harder.", "A stock climbs, everyone loves it, then one bad headline drops it")}
   ${card("luck", "Luck", "It's the biggest part of any one stock's move. Own several, so one surprise can't sink you.", "Luck moves one stock up to 14 percent either way, and ten stocks about 5 percent")}</ul>
-  <div class="cols"><section><h2>Buying and selling</h2><p>Press + and ${minus}, or tap the amount between them for quick choices like 25% or all your cash. There are no fees, and you can undo anything until you press Next six months.</p></section>
+  <div class="cols"><section><h2>Buying and selling</h2><p>Press + and ${minus}, or tap the amount between them for quick choices like 25% or all your cash. There are no fees, and you can undo anything until you press Next six months.</p><p>Picks are right about 6 times in 10. Dig deeper into 3 companies a turn to get closer to 7. Follow the picks puts part of your money in each pick and the rest in the whole market.</p></section>
   <section><h2>Running your fund</h2><p>Bet for a stock if you think it will rise, or against it if you think it will fall. You can put up to 40% on one stock and 200% in total. Anything past 100% is borrowed.</p></section>
   <section><h2>Property</h2><p>You put some money down and borrow the rest. Set the rent, fix places up, and borrow against them to invest more. Bigger buildings open up as you get richer.</p></section>
   <section><h2>Going broke</h2><p>If you run out of cash, your stocks are sold first, then your shops and property. You lose if you still owe more than $15,000 on your credit card. If your last investors leave, you go back to your old job and keep going.</p></section>
@@ -445,9 +514,14 @@ function draw() {
 }
 let sizing = null, menu = false, more = false, deep = false;   // sizing = the stock whose quick amounts are open. more, deep = folds you opened
 let spot = 0;   // where you were in the game before opening another page
-const same = (el) => { const d = el.dataset; return el.tagName === "INPUT" ? `input[data-n="${d.n}"]` : Object.keys(d).length ? el.tagName.toLowerCase() + Object.entries(d).map(([k, v]) => `[data-${k}="${v}"]`).join("") : null; };
+const same = (el) => { const d = el.dataset; return el.tagName === "INPUT" ? `input[data-n="${d.n}"]` : Object.keys(d).length ? el.tagName.toLowerCase() + Object.entries(d).map(([k, v]) => `[data-${k}=${JSON.stringify(v)}]`).join("") : null; };
 function redraw() { const el = document.activeElement, box = el?.closest?.(".panel") ? ".panel " : "", s = el && app.contains(el) && same(el), y = scrollY, chips = app.querySelector(".roles")?.scrollLeft; draw(); scrollTo(0, y); if (chips) app.querySelector(".roles").scrollLeft = chips; if (s) app.querySelector(box + s)?.focus({ preventScroll: true }); }
 function act(fn, name) { const before = JSON.stringify(g), done = fn(); if (done) undo.push(before); redraw(); if (done && name) react(name); }
+// Digging and reading a trial tell you something you can't unlearn, so undo keeps them
+function jobDo(fn, args) {
+  if (fn !== "dig" && fn !== "study") return act(() => E[fn](g, ...args));
+  if (E[fn](g, ...args)) undo = undo.map((t) => { const h = JSON.parse(t); h.digs = g.digs; h.study = g.study; E.research(h); return JSON.stringify(h); }); redraw();
+}
 // The buy reaction: the bar glides to its new size and gives one soft pulse
 function react(n) { if (still()) return; for (const p of app.querySelectorAll(`[data-pill="${CSS.escape(n)}"]`)) { p.getAnimations().forEach((a) => a.id === "buy" && a.cancel()); p.animate([{ boxShadow: "0 0 0 0 color-mix(in srgb,var(--accent) 45%,transparent)" }, { boxShadow: "0 0 0 7px color-mix(in srgb,var(--accent) 0%,transparent)" }], { duration: 420, easing: "ease-out", id: "buy" }); } }
 function go(hash) { location.hash === "#" + hash ? landed() : (location.hash = hash); }
@@ -460,7 +534,7 @@ function look(s) {
   side = s; if (inList(s)) { tab = "invest"; sizing = null; } redraw();
   if (inList(key)) {   // keep what you tapped where it is, then make room for what opened under it
     const now = spotOf(); if (typeof was === "number" && typeof now === "number") scrollBy(0, now - was);
-    const box = s && app.querySelector(".open")?.getBoundingClientRect(), top = spotOf(), low = innerHeight - (narrow() ? 96 : 16), by = box ? (top < 0 ? top - 16 : Math.min(box.bottom - low, top - 16)) : 0;
+    const box = s && app.querySelector(".unfold")?.getBoundingClientRect(), top = spotOf(), low = innerHeight - (narrow() ? 96 : 16), by = box ? (top < 0 ? top - 16 : Math.min(box.bottom - low, top - 16)) : 0;
     if (box && (by > 0 || top < 0)) scrollBy({ top: by, behavior: still() ? "auto" : "smooth" }); return;
   }
   const p = app.querySelector(".panel>.in"); if (p) p.scrollTop = 0; if (narrow()) app.querySelector(".phead button")?.focus({ preventScroll: true }); }
@@ -471,7 +545,7 @@ const ACT = {
   next: () => { const was = E.netWorth(g); E.endTurn(g); undo = []; asking = false; side = sizing = null; menu = false; draw(); scrollTo({ top: 0, behavior: "auto" }); if (!g.over) countUp(was, E.netWorth(g)); },
   onward: () => { E.keepGoing(g); clean(); draw(); scrollTo(0, 0); },
   undo: () => { g = JSON.parse(undo.pop()); redraw(); }, close: () => look(null),
-  cash: () => act(() => E.investCash(g)), menu: () => { menu = !menu; redraw(); }, calls: () => act(() => E.followCalls(g)), auto: () => act(() => E.setAuto(g, !g.auto)), even: () => pickMenu(() => E.evenOut(g)), clear: () => pickMenu(() => E.clearAll(g)), market: () => pickMenu(() => { E.clearAll(g); return E.setWeight(g, E.INDEX, 1); }), shop: () => act(() => E.openShop(g)), sellshops: () => act(() => E.sellShops(g)),
+  cash: () => act(() => E.investCash(g)), menu: () => { menu = !menu; redraw(); }, calls: () => act(() => E.followCalls(g)), auto: () => act(() => E.setAuto(g, !g.auto)), even: () => pickMenu(() => E.evenOut(g)), clear: () => pickMenu(() => E.clearAll(g)), market: () => pickMenu(() => { E.clearAll(g); return E.setWeight(g, E.INDEX, 1); }), repup: () => act(() => E.fileReport(g, document.getElementById("rep").value, true)), repdown: () => act(() => E.fileReport(g, document.getElementById("rep").value, false)),
   setup: () => { fees = { yearly: 0.02, profit: 0.2, share: 0.5 }; draw(); scrollTo(0, 0); }, notyet: () => { fees = null; draw(); }, open: () => { E.openFund(g, fees.yearly, fees.profit, fees.share); clean(); draw(); scrollTo(0, 0); },
   history: () => { if (looking) return; spot = scrollY; looking = true; turnPicked = g.over ? g.path.length - 1 : g.turn; draw(); scrollTo(0, 0); }, back: () => { looking = null; draw(); scrollTo(0, spot); },
   ask: () => { asking = "restart"; redraw(); }, askretire: () => { asking = "retire"; redraw(); }, keep: () => { asking = false; redraw(); }, retire: () => { E.retire(g); clean(); draw(); scrollTo(0, 0); },
@@ -481,10 +555,11 @@ const stepOnce = (n, by) => { const w = E.weight(g, n); return E.setWeight(g, n,
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button"); if ((menu || sizing) && !e.target.closest(".short,.pre,.ctl")) { menu = false; sizing = null; if (!b) return redraw(); } if (!b || b.disabled) return; const d = b.dataset;
   if (d.role) { role = d.role; page() === "roles" ? (redraw(), innerWidth <= 700 || scrollTo(0, 0)) : g && !g.over ? go("play") : go("play"); }
-  else if (d.side) look(side === d.side && (inList(d.side) ? !!b.closest(".co,.grp") && !b.closest(".open") : !narrow()) ? null : d.side);
+  else if (d.side) look(side === d.side && (inList(d.side) ? !!b.closest(".co,.grp") && !b.closest(".unfold") : !narrow()) ? null : d.side);
   else if (d.tab) { tab = d.tab; asking = menu = false; sizing = null; redraw(); }
   else if (d.step) { if (holdDone) { holdDone = false; return; } act(() => stepOnce(d.n, +d.step), d.n); }
   else if (d.set !== undefined) { if (!b.closest(".panel")) sizing = null; act(() => E.setWeight(g, d.n, +d.set), d.n); }
+  else if (d.job) jobDo(d.job, JSON.parse(d.args));
   else if (d.rent) act(() => E.setRent(g, +d.id, d.rent)); else if (d.do) act(() => E[d.do](g, +d.id));
   else if (d.focus) act(() => E.setFocus(g, d.focus)); else if (d.cover) act(() => E.setCover(g, d.cover)); else if (d.hire) act(() => E.hire(g, d.hire, +d.by));
   else if (d.home) act(() => E.buyHome(g, +d.home)); else if (d.move) act(() => E.moveMoney(g, +d.move));
@@ -507,7 +582,7 @@ app.addEventListener("pointerdown", (e) => {
   const end = (m) => { removeEventListener("pointermove", move); removeEventListener("pointerup", end); removeEventListener("pointercancel", end); p.classList.remove("drag"); if (m.type === "pointercancel") return redraw(); if (w !== null) act(() => E.setWeight(g, n, w), n); else if (Math.abs(m.clientY - y0) < 9 && !p.closest(".panel")) { sizing = sizing === n ? null : n; menu = false; redraw(); } };
   addEventListener("pointermove", move); addEventListener("pointerup", end); addEventListener("pointercancel", end);
 });
-app.addEventListener("change", (e) => { const r = e.target; if (r.type === "range") act(() => E.setWeight(g, r.dataset.n, r.value / 100), r.dataset.n); });   // arrow keys on a focused bar
+app.addEventListener("change", (e) => { const r = e.target; if (r.id === "rep") repOn = r.value; if (r.type === "range") act(() => E.setWeight(g, r.dataset.n, r.value / 100), r.dataset.n); });   // arrow keys on a focused bar
 app.addEventListener("toggle", (e) => { if (e.target.id === "more") more = e.target.open; if (e.target.id === "deep") { deep = e.target.open; if (deep) drawSide(); } }, true);
 addEventListener("keydown", (e) => { if (page() !== "play" || !g || !side || looking) return; if (e.key === "Escape") { const was = side; ACT.close(); if (inList(was)) app.querySelector(`.grp [data-side="${CSS.escape(was)}"]`)?.focus({ preventScroll: true }); } });
 let wasNarrow = narrow(); addEventListener("resize", () => { if (page() === "play" && wasNarrow !== narrow()) redraw(); else { charts();} wasNarrow = narrow(); });

@@ -27,6 +27,7 @@ Real history is cut into stretches and put in a new order each game. A recession
 - `history.js`, `months.js`: real market history, made by the scripts in `scripts/`
 - `tests/engine.test.js`: checks the rules. Run `node --test`
 - `scripts/simulate.js`: plays many games to check balance. Run `node scripts/simulate.js 200`
+- `scripts/balance.js`: how often each role wins by copying picks or by thinking. Run `node scripts/balance.js 150`
 - `font.woff2`: Mona Sans, under the open license in `font-license.txt`
 
 To play it on your computer, open `index.html`. Games and stats save in the browser, on one device.

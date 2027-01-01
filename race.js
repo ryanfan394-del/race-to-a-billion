@@ -7,13 +7,37 @@ const Race = (() => {
   function score(g, c, r) {
     const s = g.sectors[c.ind], call = g.calls[c.name];
     return 0.045 * (Math.log((8 + 1.2 * Math.max(-2, c.expect)) / E.pe(c)) + E.normal(g, c)) + 0.35 * c.beat + 0.012 * { Buying: 1, Selling: -1, Quiet: 0 }[c.insiders]
-      + 0.02 * { Short: 1, Balanced: 0, "Too much coming": -1 }[s.supply] - (E.cover(g, c) < 2.2 ? 0.04 : 0) + (call ? (call.up ? 0.05 : -0.05) : 0) + wobble(r, 0.07);
+      + 0.02 * { Short: 1, Balanced: 0, "Too much coming": -1 }[s.supply] - (E.cover(g, c) < 2.2 ? 0.04 : 0) + (call ? (call.up ? 1 : -1) * (call.right - 0.5) * 0.3 : 0) + trialLean(g, c.name) + wobble(r, 0.07);
   }
-  const wants = (g) => ({ bank: g.fund ? "loans" : "safe", doctor: g.fund ? "trials" : "hospital", sales: g.fund ? "raise" : g.turn % 2 ? "sell" : "meet", agent: g.fund ? "scout" : "show", owner: g.econ > 0.2 ? "fair" : "low", teacher: g.turn % 3 ? "classes" : "mentor", economist: "economy" })[g.job];
+  const wants = (g) => ({ bank: "big", doctor: g.fund || E.netWorth(g) > 45000 ? "trials" : "hospital", sales: g.fund ? "raise" : g.turn % 3 ? "meet" : "sell", agent: g.fund ? "scout" : "show", owner: g.econ > 0.2 ? "fair" : "low", teacher: g.turn % 2 ? "classes" : "mentor", economist: g.turn % 2 ? "economy" : "rates" })[g.job];
+  const trialLean = (g, n) => { const says = g.study === n ? E.verdict(g) : null, t = says !== null && g.trials.find((x) => x.n === n); return t ? (says ? 1 : -1) * E.TUNE.trial.swing * 0.44 : 0; };
+  // What a sensible player does with each job's own feature
+  function work(g, r) {
+    const spare = () => g.cash - 2 * g.costs, s = g.shop, pull = (x) => g.fund && g.cash < x && g.fund.mine > 3 * x && E.moveMoney(g, g.cash - x);   // take some of your own money out of the fund
+    if (g.job === "owner" && s) {
+      for (const k of ["goods", "cards", "online"]) if (g.cash > E.upCost(g, k) * 1.5) E.buyUp(g, k);
+      while (s.n < E.SHOP.max && g.cash > E.shopCost(g) * 1.6 && (g.turn < 30 || g.fund) && E.openShop(g));
+      if (g.fund) { while (spare() > E.cityCost(g) && E.openCity(g)); if (spare() > E.franchiseCost(g)) E.franchise(g); E.setPace(g, s.customers > 1.1 ? "fast" : "steady"); if (E.rateNow(g) < 7 || g.turn > 60) E.listShop(g, 0.3); }
+    }
+    if (g.job === "analyst" && !g.report) { const best = g.companies.map((c) => [score(g, c, r), c.name]).sort((a, b) => b[0] - a[0])[0]; E.fileReport(g, best[1], true); }
+    if (g.job === "bank" && g.deal) E.setDeal(g, g.deal.round >= 3 || (g.deal.round && g.econ < 0) ? "close" : "push");
+    if (g.job === "economist") { const f = E.forecast(g); for (const k of ["rates", "inflation"]) if (f[k].sure && f[k].say !== "hold steady") E.setMacro(g, k, f[k].say === "rise" ? 1 : -1); if (f.economy.sure && f.economy.say === "bad") E.setMacro(g, "recession", 1); }
+    if (g.job === "sales") { const l = [...g.leads].sort((a, b) => b.met - a.met || (a.wish === "calm") - (b.wish === "calm") || b.big - a.big)[0]; if (l) E.setLead(g, l.n); }
+    if (g.job === "agent") {
+      if (g.fund || E.netWorth(g) > 110000) for (let i = 3; i >= 0; i--) { const need = E.siteCost(g, i) * E.TUNE.site.down * 1.3 + 2 * g.costs; if (E.netWorth(g) < E.siteNeeds(g, i)) continue; pull(need); if (g.cash > need) { E.startSite(g, i); break; } }
+      // Buy something run-down, fix it, and sell it
+      const l = g.listings.filter((x) => x.ask < x.value * 0.93 && x.shape !== "Solid" && E.homeCost(x) + x.value * 0.1 < g.cash * 0.5).sort((a, b) => b.value - a.value)[0]; if (l && g.homes.length < 4 && E.buyHome(g, l.id)) E.fixHome(g, l.id);
+      for (const h of g.homes) if (!h.selling && (h.shape === "Solid" || g.cash < g.costs)) E.listHome(g, h.id);
+    }
+    if (g.job === "teacher") for (const p of [...g.pitches]) { pull(p.ask * 2.2); if ((p.star || r() < 0.6) && g.cash > p.ask * 2) E.backStartup(g, p.id); }
+    if (g.job === "doctor" && E.canStudy(g)) E.study(g, [...g.trials].sort((a, b) => Math.abs(a.odds - 0.5) - Math.abs(b.odds - 0.5))[0].n);
+  }
   function step(g, r) {
     E.setFocus(g, wants(g)); E.clearAll(g);
     if (E.canOpen(g)) E.openFund(g);
-    if (!g.fund && g.shop) while (g.turn < 24 && g.shop.n < 5 && g.cash > E.shopCost(g) * 1.6 && E.openShop(g));
+    work(g, r);
+    // Dig into the companies you like most already
+    g.companies.map((c) => [Math.abs(score(g, c, r)), c.name]).sort((a, b) => b[0] - a[0]).forEach(([, n]) => E.dig(g, n));
     const list = g.companies.map((c) => [score(g, c, r), c.name]).sort((a, b) => b[0] - a[0]);
     if (!g.fund) { const cash = g.cash; if (cash > 0) list.slice(0, 4).forEach(([, n]) => E.trade(g, n, cash / 4)); }
     else {
@@ -29,6 +53,6 @@ const Race = (() => {
     while (!g.over) step(g, r);
     return { job, path: g.path, opened: g.fund ? g.fund.opened : null, won: g.over === "billion" ? g.turn : null };
   }
-  return { play, step };
+  return { play, step, score, work };
 })();
 if (typeof module !== "undefined") module.exports = Race;

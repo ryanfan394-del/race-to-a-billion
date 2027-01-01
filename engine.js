@@ -18,6 +18,17 @@ const Engine = (() => {
     // how much each layer of a stock's return matters
     cycle: 0.23, surprise: 0.026, value: 0.03, trend: 0.05, crowd: 0.045, shock: 0.012, deals: 0.010,
   };
+  // The numbers behind the picks and each job's own feature
+  const TUNE = {
+    pick: 0.63, deep: 0.7, digs: 3, slot: 0.4,   // how often picks are right, how many you can dig into, and the most the button puts in one
+    trial: { right: 0.72, swing: 0.15, chance: 0.6 },
+    report: { turns: 2, bonus: 5000, flow: 0.03, contacts: 2 },
+    deal: { start: 5000, grow: 2.1, rounds: 5, live: 0.8, liveBad: 0.5, fund: 0.005 },
+    macro: { stake: 0.05, win: 0.5 }, recession: [0.43, 0.02, 0, 0.55],   // how often a recession is next, after each kind of six months
+    client: { meets: 2, size: 8e5, fund: 0.03 },
+    site: { down: 0.3, gain: 1.3, turns: 3, over: 0.18, most: 2 },
+    startup: { share: 0.02, least: 4000 },
+  };
   const INDEX = "Whole market", BONDS = "Government bonds";   // two things you can always own
   const isWide = (n) => n === INDEX || n === BONDS;
 
@@ -26,17 +37,17 @@ const Engine = (() => {
   // Each role has a choice to make every six months. "pay" choices are for the job years,
   // "fund" choices are what that background still does for you once you run a fund.
   const JOBS = {
-    owner: { name: "Shop owner", pay: 29000, layoff: 0, contacts: 1.5, focus: {
+    owner: { name: "Shop owner", pay: 29000, layoff: 0, contacts: 0.7, focus: {
       pay: [["fair", "Charge normal prices"], ["low", "Charge less to win customers"], ["high", "Charge more while you can"]],
       fund: [["fair", "Charge normal prices"], ["low", "Charge less to win customers"], ["high", "Charge more while you can"]] } },
-    analyst: { name: "Fund analyst", pay: 29500, layoff: 0.12, contacts: 1, covers: { pay: 2, fund: 3 }, skill: 0.70, focus: { pay: [], fund: [] } },
+    analyst: { name: "Fund analyst", pay: 29500, layoff: 0.12, contacts: 1, covers: { pay: 1, fund: 2 }, pick: 0.6, focus: { pay: [], fund: [] } },
     bank: { name: "Investment banker", pay: 31500, layoff: 0.20, contacts: 4, focus: {
-      pay: [["safe", "Work on small, safe deals"], ["big", "Chase one huge deal"], ["listen", "Find out who's for sale"]],
-      fund: [["loans", "Get your fund cheaper loans"], ["listen", "Find out who's for sale"]] } },
+      pay: [["safe", "Work on small, safe deals"], ["big", "Work on one huge deal"], ["listen", "Find out who's for sale"]],
+      fund: [["loans", "Get your fund cheaper loans"], ["big", "Work on one huge deal"], ["listen", "Find out who's for sale"]] } },
     economist: { name: "Fed economist", pay: 29500, layoff: 0.02, contacts: 1.5, focus: {
       pay: [["economy", "Study the economy"], ["rates", "Study interest rates"], ["inflation", "Study inflation"]],
       fund: [["economy", "Study the economy"], ["rates", "Study interest rates"], ["inflation", "Study inflation"]] } },
-    sales: { name: "Sales rep", pay: 26000, layoff: 0.03, contacts: 2, focus: {
+    sales: { name: "Sales rep", pay: 26000, layoff: 0.03, contacts: 1, focus: {
       pay: [["sell", "Close deals for commission"], ["meet", "Get to know wealthy clients"]],
       fund: [["raise", "Take new investors to dinner"], ["calm", "Call your worried investors"]] } },
     agent: { name: "Real estate agent", pay: 26000, layoff: 0, contacts: 1.5, insider: true, focus: {
@@ -50,9 +61,13 @@ const Engine = (() => {
   };
   // Industries where a role can see customers up close
   const SEES = { owner: ["stores", "food", "travel", "fashion"], doctor: ["biotech", "health"], agent: ["building"] };
-  const SHOP = { open: 40000, max: 8, first: 29000, each: 6200, fade: 0.93, manager: 9000, worth: 4 };
+  const SHOP = { open: 40000, max: 8, first: 29000, each: 6200, fade: 0.93, manager: 9000, worth: 4,
+    ups: { goods: { name: "Better products", cost: 36000, does: "Every shop earns 15% more." }, cards: { name: "Loyalty cards", cost: 30000, does: "You win a few customers every six months." }, online: { name: "Online orders", cost: 60000, does: "Sales rise 8%, and recessions hurt half as much." } },
+    city: { needs: 4, cost: 350000, each: 34000, fade: 0.95, max: 12, worth: 6 },
+    franchise: { needs: 3, cost: 600000, pays: 9000, max: 500, worth: 8 },
+    list: { needs: 1e6, worth: 11, fee: 0.07 } };
   const TEAM = {
-    research: { name: "Researchers", costs: [60000, 240000, 900000], does: "Each one covers an industry and tells you which stocks should beat the market. They're right about two times in three." },
+    research: { name: "Researchers", costs: [60000, 240000, 900000], does: "Each one covers an industry and tells you which stocks should beat the market. They're right about 6 times in 10, and more often when you dig deeper." },
     traders: { name: "Traders", costs: [80000, 300000, 1200000], does: "Big funds move prices against themselves when they trade. Each trader cuts that cost." },
     relations: { name: "Investor relations", costs: [50000, 200000, 800000], does: "Fewer investors leave after a bad stretch, and more join after a good one." },
   };
@@ -182,6 +197,8 @@ const Engine = (() => {
       if (r.tight < 1.9 && r.roll < (r.tight < 1.2 ? 0.25 : 0.08)) { event = "bust"; luck = -0.9 - market - r.industry; }
       else if (r.roll > 1 - RULES.shock) { event = W.SHOCKS[Math.floor(r.extra * W.SHOCKS.length)]; luck -= 0.35; }
       else if (r.deal < RULES.deals * (c.moat > 0.5 ? 1.5 : 0.6) * (r.price > 0 ? 1.4 : 0.7)) { event = "bought"; luck = 0.24 + 0.16 * r.extra; }
+      const trial = t === g.turn && !event && (g.trials || []).find((x) => x.n === c.name);
+      if (trial) luck += 2 * TUNE.trial.swing * (trial.pass ? 1 - trial.odds : -trial.odds);   // the less likely it was, the bigger the jump
       const parts = { market, industry: r.industry, profits: r.profits + r.strain, price: r.price, mood: r.mood, luck };
       let total = Object.values(parts).reduce((a, b) => a + b, 0);
       const real = clamp(total, -0.95, 1.8); parts.luck += real - total; total = real;
@@ -247,6 +264,7 @@ const Engine = (() => {
       s.demand = lvl > size * 0.6 ? "Strong" : lvl < -size * 0.6 ? "Weak" : "Normal";
       s.supply = rising > 0.35 ? "Short" : rising < -0.35 ? "Too much coming" : "Balanced";
     }
+    newOffers(g);
     const D = g.next = decide(g, g.turn);
     const beats = (c) => D.stocks[c.name].total > period(g, g.turn).market;
     const call = (c, p) => (rand(g) < p) === beats(c) ? 1 : -1;
@@ -274,14 +292,17 @@ const Engine = (() => {
   function research(g) {
     const D = g.next, market = period(g, g.turn).market;
     g.calls = {};
-    const add = (c, right, who) => { g.calls[c.name] = { up: (c.dice < right) === (D.stocks[c.name].total > market), who, right }; };
+    // An ordinary pick is right a bit more than half the time. Digging into a company is a fresh, better look.
+    const add = (c, right, who) => { const deep = (g.digs || []).includes(c.name), p = deep ? TUNE.deep : right, roll = deep ? (c.dice * 7919.631 + 0.377) % 1 : c.dice; g.calls[c.name] = { up: (roll < p) === (D.stocks[c.name].total > market), who, right: p, deep }; };
     const see = SEES[g.job] || [], able = g.job === "owner" || g.job === "agent" || (g.job === "doctor" && g.focus === "trials" && g.turn >= JOBS.doctor.training);
-    if (able) for (const c of g.companies) if (see.includes(c.ind)) add(c, g.job === "doctor" ? 0.8 : 0.68, "you");
+    if (able) for (const c of g.companies) if (see.includes(c.ind)) add(c, TUNE.pick, "you");
     g.covered = (g.covered || []).filter((k) => g.sectors[k]).slice(0, coverage(g));
     for (const k of Object.keys(g.sectors)) if (g.covered.length < coverage(g) && !g.covered.includes(k) && !(able && see.includes(k))) g.covered.push(k);
-    const right = JOBS[g.job].skill || 0.64;
+    const right = JOBS[g.job].pick || TUNE.pick;
     for (const c of g.companies) if (g.covered.includes(c.ind) && !(g.calls[c.name]?.right >= right)) add(c, right, "team");
   }
+  const digsLeft = (g) => (Object.keys(g.calls).length ? TUNE.digs - (g.digs || []).length : 0);
+  function dig(g, n) { if (g.over || !g.calls[n] || g.calls[n].deep || digsLeft(g) < 1) return false; g.digs = [...(g.digs || []), n]; research(g); return true; }
   const forecast = (g) => {   // what the economist would say, given what she chose to study
     if (!g.forecast) return null;
     const out = {}; for (const k of ["economy", "rates", "inflation"]) { const f = g.forecast[k]; out[k] = { say: (g.focus === k ? f.sure : f.rough) ? f.truth : f.wrong, sure: g.focus === k }; }
@@ -301,13 +322,34 @@ const Engine = (() => {
   }
   // The shop. Customers come and go with your prices and with the economy.
   const shopEach = (g) => Array.from({ length: g.shop.n }, (_, i) => (i ? SHOP.each * SHOP.fade ** (i - 1) : SHOP.first)).reduce((a, b) => a + b, 0);
-  function shopProfit(g, econ = g.econ) {
-    if (!g.shop) return 0;
-    const m = { fair: 1, low: 0.82, high: 1.2 }[g.focus] || 1, crowd = clamp(1 + 0.24 * (econ - 0.25), 0.7, 1.1);
-    return (shopEach(g) * g.shop.customers * m * crowd - (g.fund && g.fund.outside > 0 ? SHOP.manager : 0)) * g.costs / RULES.costs;
+  const has = (g, k) => (g.shop.ups || []).includes(k), today = (g) => g.costs / RULES.costs;   // today = a starting dollar in today's money
+  const cityEach = (g, i = g.shop.cities || 0) => SHOP.city.each * SHOP.city.fade ** i;
+  function shopParts(g, econ = g.econ) {   // what your own shops, your other cities and your franchises each bring in
+    const s = g.shop, m = { fair: 1, low: 0.82, high: 1.2 }[g.focus] || 1, crowd = clamp(1 + (has(g, "online") ? 0.12 : 0.24) * (econ - 0.25), 0.7, 1.1), k = s.customers * crowd * today(g), lift = (has(g, "goods") ? 1.15 : 1) * (has(g, "online") ? 1.08 : 1);
+    const cities = Array.from({ length: s.cities || 0 }, (_, i) => cityEach(g, i)).reduce((a, b) => a + b, 0);
+    return { shops: shopEach(g) * m * lift * k - (g.fund && g.fund.outside > 0 ? SHOP.manager * today(g) : 0), cities: cities * m * lift * k, fees: (s.stores || 0) * SHOP.franchise.pays * k * Math.sqrt(m) };
   }
-  const shopCost = (g) => SHOP.open * g.costs / RULES.costs;
-  const shopWorth = (g) => (g.shop ? Math.max(0, SHOP.worth * ((shopEach(g) - SHOP.first) * g.shop.customers + SHOP.first * 0.35 * g.shop.customers) * g.costs / RULES.costs) : 0);
+  function shopProfit(g, econ = g.econ) { if (!g.shop) return 0; const p = shopParts(g, econ); return p.shops + p.cities + p.fees; }
+  const shopOwn = (g) => (g.shop ? g.shop.own ?? 1 : 0), shopPay = (g, econ) => shopProfit(g, econ) * shopOwn(g);
+  const shopCost = (g) => SHOP.open * today(g), upCost = (g, k) => SHOP.ups[k].cost * today(g) * (1 + 0.35 * (g.shop.n - 1)), cityCost = (g) => SHOP.city.cost * today(g), franchiseCost = (g) => SHOP.franchise.cost * today(g);
+  // What the whole business would sell for. On the stock market people pay more for it, and most of all when interest rates are low.
+  function shopPrice(g, listed = g.shop.listed) {
+    const p = shopParts(g, 0.25), own = p.shops - SHOP.first * 0.65 * g.shop.customers * today(g);
+    return Math.max(0, listed ? SHOP.list.worth * rateLift(rateNow(g)) * (own + p.cities + p.fees) : SHOP.worth * own + SHOP.city.worth * p.cities + SHOP.franchise.worth * p.fees);
+  }
+  const shopWorth = (g) => (g.shop ? shopPrice(g) * shopOwn(g) : 0);
+  const shopSpent = (g) => ((g.shop.n - 1) * shopCost(g) + (g.shop.ups || []).reduce((x, k) => x + upCost(g, k), 0) + (g.shop.cities || 0) * cityCost(g)) * 0.7;
+  const note = (g, text) => { (g.homeLog = g.homeLog || []).push({ k: "note", n: text }); return true; };
+  function buyUp(g, k) { if (g.over || !g.shop || !SHOP.ups[k] || has(g, k) || g.cash < upCost(g, k)) return false; g.cash -= upCost(g, k); g.shop.ups = [...(g.shop.ups || []), k]; return note(g, `Your shops got ${SHOP.ups[k].name.toLowerCase()}`); }
+  const canCity = (g) => !!g.shop && g.shop.n >= SHOP.city.needs, canFranchise = (g) => !!g.shop && (g.shop.cities || 0) >= SHOP.franchise.needs, canList = (g) => !!g.shop && g.shop.stores !== undefined && !g.shop.listed && shopProfit(g, 0.25) >= SHOP.list.needs * today(g);
+  function openCity(g) { if (g.over || !canCity(g) || (g.shop.cities || 0) >= SHOP.city.max || g.cash < cityCost(g)) return false; g.cash -= cityCost(g); g.shop.cities = (g.shop.cities || 0) + 1; return note(g, "Opened shops in a new city"); }
+  function franchise(g) { if (g.over || !canFranchise(g) || g.shop.stores !== undefined || g.cash < franchiseCost(g)) return false; g.cash -= franchiseCost(g); g.shop.stores = 5; g.shop.pace = "steady"; return note(g, "Started selling franchises"); }
+  function setPace(g, p) { if (g.over || !g.shop || g.shop.stores === undefined || !["steady", "fast"].includes(p) || g.shop.pace === p) return false; g.shop.pace = p; return true; }
+  function listShop(g, share) {   // sell part of the business on the stock market, and keep running it
+    if (g.over || !canList(g) || !(share > 0 && share <= 0.5)) return false;
+    const got = shopPrice(g, true) * share * (1 - SHOP.list.fee); g.shop.listed = g.turn + 1; g.shop.own = 1 - share; g.cash += got; return note(g, `Took your business public and sold ${Math.round(share * 100)}% of it for ${money(got)}`);
+  }
+  function sellShare(g) { if (g.over || !g.shop?.listed || shopOwn(g) < 0.15) return false; const got = shopPrice(g) * 0.1 * 0.98; g.shop.own = r4(shopOwn(g) - 0.1); g.cash += got; return note(g, `Sold another 10% of your business for ${money(got)}`); }
   function openShop(g) {
     if (g.over || !g.shop || g.shop.n >= SHOP.max || g.cash < shopCost(g)) return false;
     g.cash -= shopCost(g); g.shop.n++; return true;
@@ -336,6 +378,111 @@ const Engine = (() => {
     const n = g.fund ? g.fund.team[key] + by : -1;
     if (g.over || n < 0 || n > 3) return false;
     g.fund.team[key] = n; research(g); return true;
+  }
+
+  // ---------- each job's own feature ----------
+  const DRUGS = ["a heart drug", "a cancer drug", "a diabetes drug", "an asthma drug", "a migraine drug", "a sleep drug", "an arthritis drug", "a vaccine", "a skin drug", "an allergy drug"];
+  const DEALS = ["Two trucking companies want to merge", "A family is selling its candy business", "An airline wants to buy a smaller one", "A grocery chain is up for sale", "A phone company wants to split in two", "Two hospitals want to combine", "A toy maker is looking for a buyer", "A bus company wants to buy its rival"];
+  const PEOPLE = ["Maria Lopes", "Dev Anand", "Grace Obi", "Walter Finch", "Hana Sato", "Luis Ortega", "Priya Nair", "Tom Becker", "Amara Cole", "Eli Stone", "Rosa Klein", "Omar Haddad", "June Park", "Victor Lind", "Nadia Petrov", "Sam Whitlock"];
+  const WISHES = { calm: "Never lose more than 8% in six months", beat: "Stay ahead of the market over a year", kind: "Keep bets against stocks under 30%" };
+  const IDEAS = ["an app that finds lost pets", "better school lunches", "cheap hearing aids", "a robot that sorts trash", "homework help by text", "bikes for hilly towns", "a farm on a rooftop", "batteries for old houses", "a game about chemistry", "shoes that grow with kids", "repair kits for laptops", "a faster way to test water"];
+  const SITES = [{ place: 2, name: "A row of houses", cost: 260000, needs: 90000 }, { place: 3, name: "An apartment building", cost: 1.3e6, needs: 500000 }, { place: 4, name: "A shopping center", cost: 8e6, needs: 3.5e6 }, { place: 5, name: "An office tower", cost: 5e7, needs: 2.2e7 }];
+  // What turns up at the start of each turn. Only your own job's things use up random numbers.
+  function newOffers(g) {
+    if (g.job === "doctor") {
+      g.study = null; g.trials = g.turn < JOBS.doctor.training - 1 ? [] : g.companies.filter((c) => ["biotech", "health"].includes(c.ind)).filter(() => rand(g) < TUNE.trial.chance)
+        .map((c) => { const odds = [0.35, 0.5, 0.65][Math.floor(rand(g) * 3)]; return { n: c.name, drug: pick(g, DRUGS), odds, pass: rand(g) < odds, dice: r4(rand(g)) }; });
+    }
+    if (g.job === "bank" && !g.deal) g.deal = { n: pick(g, DEALS), round: 0, plan: "push" };
+    if (g.job === "economist") g.macro = {};
+    if (g.job === "sales") {
+      g.leads = g.leads || []; const known = new Set([...g.leads, ...(g.clients || [])].map((c) => c.n));
+      while (g.leads.length < 3) { const n = pick(g, PEOPLE.filter((x) => !known.has(x))); if (!n) break; known.add(n); g.leads.push({ n, wish: pick(g, Object.keys(WISHES)), big: r4(0.6 + 0.9 * rand(g)), met: 0 }); }
+      if (!g.leads.some((l) => l.n === g.lead)) g.lead = g.leads[0]?.n;
+    }
+    if (g.job === "teacher") {
+      g.pitches = []; const odds = Math.min(0.75, 0.13 * g.students);
+      for (let i = 0; i < 2; i++) if (rand(g) < odds) g.pitches.push({ id: g.turn * 2 + i, n: pick(g, PEOPLE.filter((x) => ![...(g.startups || []), ...g.pitches].some((y) => y.n === x)).concat(PEOPLE[0]).slice(0, 15)), idea: pick(g, IDEAS), star: rand(g) < 0.35, ask: Math.round(Math.max(TUNE.startup.least * today(g), TUNE.startup.share * netWorth(g)) / 100) * 100 });
+    }
+  }
+  // Doctor: read one trial before the results are out
+  const canStudy = (g) => g.job === "doctor" && g.focus === "trials" && !g.study && (g.trials || []).length > 0;
+  function study(g, n) { if (g.over || !canStudy(g) || !g.trials.some((t) => t.n === n)) return false; g.study = n; return true; }
+  function verdict(g) { const t = g.job === "doctor" && g.focus === "trials" && g.study && g.trials.find((x) => x.n === g.study); return t ? (t.dice < TUNE.trial.right) === t.pass : null; }
+  // Analyst: put your name on one stock for a year
+  function fileReport(g, n, up) { if (g.over || g.job !== "analyst" || g.report || !byName(g, n)) return false; g.report = { n, up: !!up, left: TUNE.report.turns, ahead: 1 }; return note(g, `Published a report: ${n} will ${up ? "beat" : "lag"} the market`); }
+  function settleReport(g, D, now, left, events, inflate) {
+    const r = g.report; if (!r) return; const d = D.stocks[r.n]; r.ahead *= (1 + (d ? d.total : 0)) / (1 + now.market); r.left--;
+    if (r.left > 0 && !left.some((c) => c.name === r.n)) return;
+    const right = r.ahead > 1 === r.up; g.rep = clamp((g.rep || 0) + (right ? 1 : -1), -3, 8); g.report = null;
+    if (right) { g.contacts += TUNE.report.contacts; if (g.fund && g.fund.outside > 0) { const more = g.fund.outside * TUNE.report.flow; g.fund.outside += more; events.push(`Your report on ${r.n} was right. New investors added ${money(more)}.`); } else { g.cash += TUNE.report.bonus * inflate; events.push(`Your report on ${r.n} was right. You got a ${money(TUNE.report.bonus * inflate)} bonus, and people know your name.`); } }
+    else events.push(`Your report on ${r.n} was wrong, and your reputation took a hit.`);
+  }
+  // Banker: each round the fee grows, but the deal can fall apart
+  const dealFee = (g) => (g.deal ? (TUNE.deal.start * g.costs / RULES.costs + (g.fund ? TUNE.deal.fund * g.fund.outside : 0)) * TUNE.deal.grow ** g.deal.round : 0);
+  const dealLives = (g, econ = g.econ) => clamp(TUNE.deal.live + 0.2 * (econ - 0.2), TUNE.deal.liveBad, 0.88);
+  function setDeal(g, plan) { if (g.over || !g.deal || g.focus !== "big" || g.deal.plan === plan || !["push", "close"].includes(plan)) return false; g.deal.plan = plan; return true; }
+  // Economist: small bets on the numbers she studies. Holding steady counts as wrong.
+  const recessionOdds = (g) => TUNE.recession[period(g, g.turn - 1).phase];
+  function setMacro(g, k, v) { if (g.over || g.job !== "economist" || !["rates", "inflation", "recession"].includes(k) || ![-1, 0, 1].includes(v) || (k === "recession" && (v < 0 || recessionOdds(g) < 0.1)) || (g.macro?.[k] || 0) === v) return false; g.macro = { ...g.macro, [k]: v }; return true; }
+  function macroGain(g, now, events) {   // as a share of your money, or of the fund
+    if (g.job !== "economist" || !g.macro) return 0;
+    const was = period(g, g.turn - 1), way = { rates: now.rateChange > 0.15 ? 1 : now.rateChange < -0.15 ? -1 : 0, inflation: now.inflation - was.inflation > 0.003 ? 1 : now.inflation - was.inflation < -0.003 ? -1 : 0 }, { stake, win } = TUNE.macro; let x = 0;
+    for (const k of ["rates", "inflation"]) if (g.macro[k]) { const ok = g.macro[k] === way[k]; x += stake * (ok ? win : -win); events.push(`Your bet that ${k === "rates" ? "interest rates" : "inflation"} would ${g.macro[k] > 0 ? "rise" : "fall"} ${ok ? "paid off" : "lost"}.`); }
+    if (g.macro.recession) { const p = recessionOdds(g), ok = now.phase === 0; x += stake * win * (ok ? 0.9 * (1 - p) / p : -1); events.push(ok ? "You bet on a recession, and it came." : "You bet on a recession, and it didn't come."); }
+    return x;
+  }
+  // Sales rep: people with money, and one thing each of them won't put up with
+  function setLead(g, n) { if (g.over || g.job !== "sales" || g.lead === n || !(g.leads || []).some((l) => l.n === n)) return false; g.lead = n; return true; }
+  const leadSize = (g, l) => l.big * (TUNE.client.size * today(g) + (g.fund ? TUNE.client.fund * g.fund.outside : 0));
+  function clientWishes(g, net, b, events) {   // how much money walks out because you broke a promise
+    let gone = 0; const last = g.fund.history.slice(-2), grow = (k) => last.reduce((x, h) => x * (1 + h[k]), 1);
+    g.clients = (g.clients || []).filter((c) => {
+      c.size *= 1 + net; c.held = (c.held || 0) + 1;
+      const broke = { calm: net < -0.08, beat: c.held >= 2 && grow(0) < grow(1), kind: b.short > 0.3 }[c.wish]; if (!broke) return true;
+      gone += c.size; events.push(`${c.n} took out ${money(c.size)}. You broke the one rule: ${WISHES[c.wish].toLowerCase()}.`); return false;
+    });
+    return gone;
+  }
+  // Agent: put up your own buildings
+  const siteCost = (g, i) => SITES[i].cost * (SITES[i].place > 2 ? g.bigIndex || 1 : g.homeIndex[7]), siteNeeds = (g, i) => SITES[i].needs * today(g);
+  function startSite(g, i) {
+    if (g.over || g.job !== "agent" || !SITES[i] || (g.sites || []).length >= TUNE.site.most || g.homes.length + (g.sites || []).length >= 12 || netWorth(g) < siteNeeds(g, i)) return false;
+    const cost = siteCost(g, i), put = cost * TUNE.site.down; if (g.cash < put) return false;
+    g.cash -= put; g.sites = [...(g.sites || []), { id: g.turn * 10 + 7 + i, i, put, cost, value: cost * TUNE.site.gain, left: TUNE.site.turns }]; return note(g, `Started building ${SITES[i].name.toLowerCase()}`);
+  }
+  function buildTurn(g, now, events) {
+    for (const s of g.sites || []) {
+      const S = SITES[s.i]; s.left--; s.value *= 1 + (PLACES[S.place].big ? 0.75 * now.home - 0.012 * now.rateChange : now.homes[7]);
+      if (rand(g) < TUNE.site.over) { const more = s.cost * 0.06; g.cash -= more; s.put += more; events.push(`Building ${S.name.toLowerCase()} ran over budget, and you paid ${money(more)} more.`); }
+      if (s.left < 1) { g.homes.push({ id: s.id, place: S.place, shape: "Solid", value: s.value, loan: s.cost * (1 - TUNE.site.down) * 1.05, rate: mortgageRate(g), rent: s.value * PLACES[S.place].rent / 2, selling: false }); events.push(`You finished ${S.name.toLowerCase()}. It's worth ${money(s.value)}, and it's yours to rent out or sell.`); }
+    }
+    g.sites = (g.sites || []).filter((s) => s.left > 0);
+  }
+  // Teacher: back the companies your old students start. Most fail, and a few pay for all the rest.
+  function backStartup(g, id) { const p = (g.pitches || []).find((x) => x.id === id); if (g.over || !p || g.cash < p.ask) return false; g.cash -= p.ask; g.pitches = g.pitches.filter((x) => x !== p); g.startups = [...(g.startups || []), { n: p.n, idea: p.idea, star: p.star, paid: p.ask, age: 0 }]; return note(g, `Backed ${p.n}, who is starting ${p.idea}`); }
+  // What your job does in six months, on top of pay. Returns extra pay.
+  function jobTurn(g, now, D, events, focus, inflate) {
+    let extra = 0;
+    if (g.deal) {
+      const d = g.deal, fee = dealFee(g), first = d.n.toLowerCase();
+      if (focus !== "big") { if (d.round > 0) { events.push("You stopped working on your deal, so another bank took it."); g.deal = null; } }
+      else if (rand(g) > dealLives(g, D.econ) + (d.plan === "close" ? 0.12 : 0)) { events.push(`Your deal fell apart after ${d.round + 1} ${d.round ? "rounds" : "round"}, so there was no fee.`); g.deal = null; }
+      else if (d.plan === "close" || d.round + 1 >= TUNE.deal.rounds) { extra += fee; events.push(`Your deal closed, and your fee was ${money(fee)}.`); g.deal = null; }
+      else { d.round++; events.push(`Your deal is still alive. The fee is now ${money(dealFee(g))}.`); }
+    }
+    if (g.job === "sales" && focus === (g.fund ? "raise" : "meet")) {
+      const l = (g.leads || []).find((x) => x.n === g.lead);
+      if (l && ++l.met >= TUNE.client.meets) { const size = leadSize(g, l); g.leads = g.leads.filter((x) => x !== l); g.clients = [...(g.clients || []), { n: l.n, wish: l.wish, size, held: 0 }]; if (g.fund) { g.fund.outside += size; events.push(`${l.n} put ${money(size)} into your fund.`); } else events.push(`${l.n} promised ${money(size)} for the day you open your fund.`); }
+    }
+    for (const s of g.startups || []) {
+      s.age++; if (s.age < 4) continue; const x = rand(g), lift = s.star ? 1.7 : 1;   // it takes at least two years to know
+      if (x < 0.22 / lift) { s.done = true; events.push(`${s.n}'s company failed. You lost ${money(s.paid)}.`); }
+      else if (x > 1 - 0.13 * lift) { const y = rand(g), m = y > 0.93 ? 25 : y > 0.6 ? 6 : 2.5; s.done = true; g.cash += s.paid * m; events.push(`${s.n}'s company was sold. Your ${money(s.paid)} turned into ${money(s.paid * m)}.`); }
+    }
+    g.startups = (g.startups || []).filter((s) => !s.done);
+    for (const t of g.trials || []) if (D.stocks[t.n]) events.push(`${t.n}'s trial of ${t.drug} ${t.pass ? "worked" : "failed"}. The stock moved ${D.stocks[t.n].total >= 0 ? "+" : "\u2212"}${Math.abs(D.stocks[t.n].total * 100).toFixed(0)}%.`);
+    return extra;
   }
 
   // ---------- property ----------
@@ -381,7 +528,8 @@ const Engine = (() => {
   const stockValue = (g) => Object.values(g.hold).reduce((a, b) => a + b, 0);
   const homeValue = (g) => g.homes.reduce((s, h) => s + h.value, 0);
   const debt = (g) => g.homes.reduce((s, h) => s + h.loan, 0);
-  const netWorth = (g) => g.cash + stockValue(g) + homeValue(g) - debt(g) + (g.fund ? g.fund.mine : 0) + (g.fund && g.shop ? shopWorth(g) : g.shop ? (g.shop.n - 1) * shopCost(g) * 0.7 : 0);
+  const sum = (list, k) => (list || []).reduce((x, y) => x + y[k], 0);
+  const netWorth = (g) => g.cash + stockValue(g) + homeValue(g) - debt(g) + (g.fund ? g.fund.mine : 0) + (g.shop ? (g.fund || g.shop.stores !== undefined ? Math.max(shopWorth(g), g.shop.listed ? 0 : shopSpent(g)) : shopSpent(g)) : 0) + sum(g.startups, "paid") + sum(g.sites, "put");
   // Your record is the last three years, so one bad stretch doesn't follow you forever
   const vsMarket = (g) => g.record.last.reduce((x, [you, market]) => x * (1 + you) / (1 + market), 1) - 1;
   const goals = (g) => ({ money: netWorth(g) >= RULES.goal, time: g.record.turns >= RULES.recordTurns, record: g.record.turns > 0 && vsMarket(g) >= -RULES.recordGap });
@@ -424,12 +572,13 @@ const Engine = (() => {
     const total = stockValue(g), cash = g.cash; if (g.over || g.fund || !(total > 0) || cash < 1) return false;
     const share = Object.entries(g.hold).map(([n, v]) => [n, v / total]); for (const [n, s] of share) trade(g, n, cash * s); return true;
   }
-  function followCalls(g) {   // spread your money over the stocks your research likes
-    const up = g.companies.filter((c) => g.calls[c.name]?.up).map((c) => c.name), down = g.companies.filter((c) => g.calls[c.name] && !g.calls[c.name].up).map((c) => c.name);
-    if (g.over || !up.length) return false;
+  function followCalls(g) {   // some of your money in each stock your research likes, and the rest in the whole market
+    const up = g.companies.filter((c) => g.calls[c.name]?.up).map((c) => c.name);
+    if (g.over || !Object.keys(g.calls).length) return false;
     clearAll(g);
-    if (!g.fund) { const cash = g.cash; for (const n of up) trade(g, n, cash / up.length); return true; }
-    for (const n of up) setWeight(g, n, Math.min(0.4, Math.floor(100 / up.length) / 100)); for (const n of down) setWeight(g, n, -Math.min(0.2, 0.5 / down.length)); return true;
+    const each = Math.min(TUNE.slot, Math.floor(100 / Math.max(1, up.length)) / 100), rest = Math.max(0, 1 - each * up.length);
+    if (!g.fund) { const cash = g.cash; for (const n of up) trade(g, n, cash * each); if (rest > 0.02) trade(g, INDEX, g.cash); return true; }
+    for (const n of up) setWeight(g, n, each); if (rest > 0.02) setWeight(g, INDEX, rest); return true;
   }
 
   // Auto-follow does it for you as each turn begins. With no picks, new cash goes into what you already own.
@@ -466,7 +615,7 @@ const Engine = (() => {
   function raiseQuote(g, yearly, profit, share) {
     const known = 2e6 * Math.sqrt(g.contacts + g.students), record = clamp(1 + 2.5 * vsMarket(g), 0.4, 3);
     const price = { 0.01: 1.35, 0.02: 1, 0.03: 0.7 }[yearly] * { 0.1: 1.2, 0.2: 1, 0.3: 0.75 }[profit];
-    return known * record * price * (0.8 + 0.5 * share);
+    return known * record * price * (0.8 + 0.5 * share) * (1 + 0.08 * (g.rep || 0)) + sum(g.clients, "size");
   }
   function openFund(g, yearly = 0.02, profit = 0.2, share = 0.5) {
     if (!canOpen(g)) return false;
@@ -507,7 +656,8 @@ const Engine = (() => {
     const big = RULES.bigFund * (1 + f.team.traders), tooBig = by.picks > 0 ? -by.picks * size / (size + big) : 0;
     const idle = 1 - b.long + b.short;
     const interest = (idle >= 0 ? idle * savingsRate(g) : idle * borrowRate(g)) / 200 - b.short * RULES.shortFee / 200;
-    const gross = Math.max(-1, gain + tooBig + interest);
+    const side = macroGain(g, now, events); out.side = side; by.economy += side;
+    const gross = Math.max(-1, gain + tooBig + interest + side);
 
     // Fees. The profit fee only counts gains above the fund's best level so far.
     const start = f.outside, before = f.nav, yearlyFee = f.yearly / 2;
@@ -528,13 +678,14 @@ const Engine = (() => {
     // Investors compare you with an index fund over the last year, and losses scare them
     f.history.push([net, now.market]);
     const last = f.history.slice(-2), grow = (k) => last.reduce((x, h) => x * (1 + h[k]), 1), ahead = grow(0) - grow(1), sales = g.job === "sales";
-    let rate = 2 * ahead + 0.4 * Math.min(0, net) + 0.04 * bell(g) + (sales && g.focus === "raise" ? 0.05 : 0);
+    let rate = 0.008 * (g.rep || 0) + 2 * ahead + 0.4 * Math.min(0, net) + 0.04 * bell(g) + (sales && g.focus === "raise" ? 0.05 : 0);
     if (f.nav < 0.75 * f.high && ahead < 0) rate -= 0.15;
     rate *= rate < 0 ? (1 - 0.18 * f.team.relations) * (sales && g.focus === "calm" ? 0.5 : 1) : 1 + 0.12 * f.team.relations;
     rate = clamp(rate, -0.6, 0.5);
     let flow = f.outside * rate;
     if (ahead > 0.02) flow += f.first * clamp(ahead, 0, 0.3) * (0.5 + g.contacts / 60);
-    if (start > 0 && f.outside + flow < RULES.minFund) { flow = -f.outside; events.push("Your last investors left. You took your old job back, and you still run your own money."); }
+    if (start > 0 && f.outside + flow < RULES.minFund) { flow = -f.outside; g.clients = []; events.push("Your last investors left. You took your old job back, and you still run your own money."); }
+    const wish = clientWishes(g, net, b, events); flow = Math.max(-f.outside, flow - wish);
     f.outside += flow; f.peak = Math.max(f.peak, f.outside);
     by.picks += tooBig; for (const k in by) f[k] = (f[k] || 0) + size * by[k];
     recap.fund = Object.assign(out, by, { gross, net, tooBig, interest, feeYear, feeProfit, office, team, tax, pay, ahead, flow, own });
@@ -562,15 +713,17 @@ const Engine = (() => {
   // ---------- six months go by ----------
   function endTurn(g) {
     if (g.over) return g;
-    const did = actions(g), D = g.next, now = period(g, g.turn), job = JOBS[g.job], events = [], before = netWorth(g), inflate = g.costs / (job.costs || RULES.costs);
+    const had = investable(g), did = actions(g), D = g.next, now = period(g, g.turn), job = JOBS[g.job], events = [], before = netWorth(g), inflate = g.costs / (job.costs || RULES.costs);
     const recap = { market: now.market, inflation: now.inflation, phase: now.phase, before, homes: [], events, pay: 0, costs: g.costs, fund: null };
     const bad = now.market < -0.05, good = clamp(0.5 + 2.5 * (now.market - 0.05), 0, 1.3), focus = g.focus;
 
     // ---- your job ----
     let pay = g.pay;
     if (g.shop) {
-      const drift = { fair: 0, low: 0.05, high: -0.06 }[focus] || 0;
-      pay = shopProfit(g, D.econ) * (1 + 0.05 * bell(g)); g.shop.customers = clamp(g.shop.customers * (1 + drift + 0.02 * bell(g)), 0.4, 2);
+      const s = g.shop, drift = ({ fair: 0, low: 0.05, high: -0.06 }[focus] || 0) + (has(g, "cards") ? 0.012 : 0) - (s.pace === "fast" ? 0.03 : 0);
+      pay = shopPay(g, D.econ) * (1 + 0.05 * bell(g));
+      if (s.stores !== undefined) { const more = Math.round(Math.max(s.pace === "fast" ? 9 : 5, s.stores * (s.pace === "fast" ? 0.2 : 0.11)) * s.customers ** 1.5 * (D.econ < 0 ? 0.4 : 1)); s.stores = Math.min(SHOP.franchise.max, s.stores + more); recap.stores = more; }
+      g.shop.customers = clamp(g.shop.customers * (1 + drift + 0.02 * bell(g)), 0.4, 2);
       if (D.econ < -0.3) events.push(`Customers are cutting back, so your ${g.shop.n > 1 ? "shops" : "shop"} earned less.`);
     } else if (g.job === "owner") pay = 0;
     else if (g.fund) {
@@ -579,15 +732,15 @@ const Engine = (() => {
     } else {
       if (g.job === "bank") {
         if (focus === "safe") pay += (bad ? 1500 : 5000) * inflate;
-        if (focus === "big") { const won = rand(g) < clamp(0.36 + 1.2 * (now.market - 0.03), 0.08, 0.6); if (won) pay += 26000 * inflate; events.push(won ? `Your huge deal closed. Your bonus was ${money(26000 * inflate)}.` : "Your huge deal fell apart, so there was no bonus."); }
       }
-      if (g.job === "sales") { if (focus === "sell") pay += 9000 * inflate * clamp(good + 0.25 * bell(g), 0, 1.4); else { pay -= 1500 * inflate; g.contacts += 5; } }
+      if (g.job === "sales") { if (focus === "sell") pay += 9000 * inflate * clamp(good + 0.25 * bell(g), 0, 1.4); else { pay -= 1500 * inflate; g.contacts += 3; } }
       if (g.job === "agent" && focus === "show") pay += 8000 * inflate * clamp(0.6 + 8 * (now.home - 0.024) + 0.25 * bell(g), 0, 1.4);
       if (g.job === "doctor" && g.turn >= job.training) pay *= focus === "extra" ? 1.25 : focus === "trials" ? 0.9 : 1;
       if (g.job === "teacher") { if (focus === "classes") pay += 2800 * inflate; else g.students++; }
       const chance = bad ? job.layoff : job.layoff / 6, roll = rand(g);
       if (g.turn >= 2 && roll < chance) { pay *= 0.5; events.push("You were laid off and lost three months of pay before finding a new job."); }
     }
+    pay += jobTurn(g, now, D, events, focus, inflate);
     recap.pay = pay;
     if (job.training && g.turn + 1 === job.training) { g.pay *= job.jump; events.push(`Your training is over. Your pay jumps to ${money(g.pay)} every six months, and you can now choose how to spend your time.`); }
     recap.interest = g.cash >= 0 ? g.cash * savingsRate(g) / 200 : g.cash * RULES.cardRate;
@@ -616,12 +769,15 @@ const Engine = (() => {
       }
       if (inStocks > 0 && inStocks >= RULES.recordShare * before) { g.record.turns++; g.record.last = [...g.record.last, [r4(gain / inStocks), now.market]].slice(-6); }
     }
+    if (!g.fund) g.cash += macroGain(g, now, events) * had;
     const econWas = g.econ, left = live(g, D);
+    settleReport(g, D, now, left, events, inflate);
     for (const c of left) {   // bought or bankrupt: whatever it's worth comes back as cash
       if (g.hold[c.name] !== undefined) { g.cash += g.hold[c.name]; delete g.hold[c.name]; delete g.paid[c.name]; }
       if (g.fund) delete g.fund.bets[c.name];
     }
 
+    buildTurn(g, now, events);
     // ---- property ----
     const rentUp = g.job === "agent" && focus === "rent" ? 1.12 : 1;
     for (const col of [5, 6, 7]) g.homeIndex[col] *= 1 + now.homes[col];
@@ -650,7 +806,7 @@ const Engine = (() => {
       events.push(`You ran out of cash and had to sell ${money(need)} of what you owned.`);
     }
     if (g.cash < 0 && g.fund && g.fund.mine > 0) { const need = Math.min(-g.cash, g.fund.mine); g.cash += need; g.fund.mine -= need; events.push(`You ran out of cash and had to take ${money(need)} of your own money out of the fund.`); }
-    if (g.cash < -RULES.cardLimit && g.shop && g.shop.n > 1) { g.cash += (g.shop.n - 1) * shopCost(g) * 0.7; g.shop.n = 1; events.push("You ran out of cash and had to close every shop but the first."); }
+    if (g.cash < -RULES.cardLimit && g.shop && (g.shop.n > 1 || g.shop.cities)) { g.cash += Math.max(shopSpent(g), g.shop.stores !== undefined ? shopWorth(g) : 0); g.shop = { n: 1, customers: g.shop.customers }; events.push("You ran out of cash and had to close every shop but the first."); }
     while (g.cash < -RULES.cardLimit && g.homes.length) { const h = g.homes.shift(); g.cash += h.value * (1 - RULES.rushFee) - h.loan; events.push(`You ran out of cash and had to sell your ${PLACES[h.place].name.toLowerCase()} in a rush.`); }
     if (g.cash < 0 && g.cash >= -RULES.cardLimit) events.push(`You owe ${money(-g.cash)} on a credit card at 20% a year.`);
 
@@ -669,7 +825,7 @@ const Engine = (() => {
     if (g.auto && !g.over) autoFollow(g);
     return g;
   }
-  const nextTurn = (g, left) => { for (const c of g.companies) c.fresh = false; replace(g, left); newListings(g); newClues(g); };
+  const nextTurn = (g, left) => { g.digs = []; for (const c of g.companies) c.fresh = false; replace(g, left); newListings(g); newClues(g); };
   // You won, and you want to see how far it goes. The win stays in your stats whatever happens next.
   function keepGoing(g) {
     if (g.over !== "billion" || g.turn >= RULES.turns) return false;
@@ -698,6 +854,8 @@ const Engine = (() => {
 
   return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, endTurn, keepGoing, openFund, canOpen, retire,
     choices, setFocus, setCover, coverage, forecast, rumors, shopProfit, shopCost, shopWorth, openShop, sellShops, fixHome, fixCost, RENTS, setRent, borrow, cashOut, cutRate, cutCost, canCut, downPay, hire, payroll, teamCost,
+    TUNE, research, dig, digsLeft, shopParts, shopOwn, shopPay, shopPrice, upCost, cityCost, cityEach, franchiseCost, buyUp, canCity, openCity, canFranchise, franchise, setPace, canList, listShop, sellShare,
+    study, verdict, canStudy, fileReport, setDeal, dealFee, dealLives, setMacro, recessionOdds, setLead, WISHES, leadSize, SITES, siteCost, siteNeeds, startSite, backStartup,
     trade, setWeight, weight, clearAll, evenOut, investCash, followCalls, setAuto, investable, limit, isWide, bets, fundSize, raiseQuote, moveMoney,
     buyHome, listHome, homeCost, homeBlock, homeIncome, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, normal, cover, salesGrowth, levelOf, longRun, byName, period, phaseOf, bondReturn,
     rateNow, mortgageRate, borrowRate, savingsRate, shuffleHistory, summary, actions, yearsLived, age, money };
