@@ -21,7 +21,6 @@ const Race = (() => {
     }
     if (g.job === "analyst" && !g.report) { const best = g.companies.map((c) => [score(g, c, r), c.name]).sort((a, b) => b[0] - a[0])[0]; E.fileReport(g, best[1], true); }
     if (g.job === "bank" && g.deal) E.setDeal(g, g.deal.round >= 3 || (g.deal.round && g.econ < 0) ? "close" : "push");
-    if (g.job === "economist") { const f = E.forecast(g); for (const k of ["rates", "inflation"]) if (f[k].sure && f[k].say !== "hold steady") E.setMacro(g, k, f[k].say === "rise" ? 1 : -1); if (f.economy.sure && f.economy.say === "bad") E.setMacro(g, "recession", 1); }
     if (g.job === "sales") { const l = [...g.leads].sort((a, b) => b.met - a.met || (a.wish === "calm") - (b.wish === "calm") || b.big - a.big)[0]; if (l) E.setLead(g, l.n); }
     if (g.job === "agent") {
       if (g.fund || E.netWorth(g) > 110000) for (let i = 3; i >= 0; i--) { const need = E.siteCost(g, i) * E.TUNE.site.down * 1.3 + 2 * g.costs; if (E.netWorth(g) < E.siteNeeds(g, i)) continue; pull(need); if (g.cash > need) { E.startSite(g, i); break; } }
@@ -46,6 +45,7 @@ const Race = (() => {
       for (const k in g.fund.team) while (g.fund.team[k] !== level) E.hire(g, k, Math.sign(level - g.fund.team[k]));
       if (g.cash > 3 * g.costs) E.moveMoney(g, g.cash - 3 * g.costs);
     }
+    if (g.job === "economist") for (const x of E.ideas(g)) if (x.sure && x.legs.length && !x.done) E.playIdea(g, x.k);   // only the forecast she studied
     E.endTurn(g);
   }
   function play(seed, job) {
