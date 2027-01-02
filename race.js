@@ -31,17 +31,26 @@ const Race = (() => {
     if (g.job === "teacher") for (const p of [...g.pitches]) { pull(p.ask * 2.2); if ((p.star || r() < 0.6) && g.cash > p.ask * 2) E.backStartup(g, p.id); }
     if (g.job === "doctor" && E.canStudy(g)) E.study(g, [...g.trials].sort((a, b) => Math.abs(a.odds - 0.5) - Math.abs(b.odds - 0.5))[0].n);
   }
-  function step(g, r) {
+  // Spread the fund over the best ideas, bet against the worst ones, and size it all to a level of risk.
+  // No bet goes over 15%, because the bank asks for more of your own money after that.
+  function build(g, order, vol, longs = 8, shorts = 6) {
+    const want = {}; order.slice(0, longs).forEach((n, i) => { want[n] = 1.3 - 0.6 * i / longs; }); order.slice(-shorts).reverse().forEach((n, i) => { want[n] = -0.8 + 0.4 * i / shorts; });
+    const k = vol / E.risk(g, want).vol; for (const n in want) E.setWeight(g, n, Math.max(-0.15, Math.min(0.15, want[n] * k)));
+  }
+  function prep(g, r) {   // everything except the investing
     E.setFocus(g, wants(g)); E.clearAll(g);
     if (E.canOpen(g)) E.openFund(g);
     work(g, r);
     // Dig into the companies you like most already
     g.companies.map((c) => [Math.abs(score(g, c, r)), c.name]).sort((a, b) => b[0] - a[0]).forEach(([, n]) => E.dig(g, n));
+  }
+  function step(g, r) {
+    prep(g, r);
     const list = g.companies.map((c) => [score(g, c, r), c.name]).sort((a, b) => b[0] - a[0]);
     if (!g.fund) { const cash = g.cash; if (cash > 0) list.slice(0, 4).forEach(([, n]) => E.trade(g, n, cash / 4)); }
     else {
-      const f = E.forecast(g), m = f && f.economy.say === "bad" ? 0.4 : 1, size = E.fundSize(g), level = size > 6e8 ? 3 : size > 1.5e8 ? 2 : size > 4e7 ? 1 : 0;
-      list.slice(0, 4).forEach(([, n]) => E.setWeight(g, n, 0.3 * m)); list.slice(-3).forEach(([, n]) => E.setWeight(g, n, -0.18));
+      const f = E.forecast(g), bad = f && f.economy.say === "bad", size = E.fundSize(g), level = size > 6e8 ? 3 : size > 1.5e8 ? 2 : size > 4e7 ? 1 : 0;
+      build(g, list.map(([, n]) => n), bad ? 0.14 : 0.24);
       for (const k in g.fund.team) while (g.fund.team[k] !== level) E.hire(g, k, Math.sign(level - g.fund.team[k]));
       if (g.cash > 3 * g.costs) E.moveMoney(g, g.cash - 3 * g.costs);
     }
@@ -53,6 +62,6 @@ const Race = (() => {
     while (!g.over) step(g, r);
     return { job, path: g.path, opened: g.fund ? g.fund.opened : null, won: g.over === "billion" ? g.turn : null };
   }
-  return { play, step, score, work };
+  return { play, step, prep, score, work, build };
 })();
 if (typeof module !== "undefined") module.exports = Race;

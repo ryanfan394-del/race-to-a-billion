@@ -8,27 +8,31 @@ const Engine = (() => {
   const { INDUSTRIES, COMPANIES } = W;
 
   const RULES = {
-    turns: 96, startAge: 22, win: 1e9, startCash: 10000, goal: 100000, costs: 26000, raise: 0.01, warmup: 16, industries: 8,
+    turns: 96, startAge: 22, each: 3, skip: { turns: 10, money: 150000 }, win: 1e9, startCash: 10000, goal: 100000, costs: 26000, raise: 0.01, warmup: 16, industries: 8,
     recordTurns: 4, recordShare: 0.20, recordGap: 0.10,
     cardLimit: 15000, cardRate: 0.10,
     down: 0.25, buyFee: 0.03, sellFee: 0.06, rushFee: 0.15, upkeep: 0.35, debtToPay: 5,
     // the fund
-    maxBet: 0.4, maxWide: 1, maxTotal: 2, borrowExtra: 1.5, shortFee: 1, bigFund: 1.5e9,
+    maxBet: 0.4, maxWide: 1, maxTotal: 2, borrowExtra: 1.5, shortFee: 1, bigBet: 2e7,
     officeCost: 15000, officeShare: 0.002, tax: 0.35, minFund: 1200000,
     // how much each layer of a stock's return matters
     cycle: 0.23, surprise: 0.026, value: 0.03, trend: 0.05, crowd: 0.045, shock: 0.012, deals: 0.010,
   };
   // The numbers behind the picks and each job's own feature
   const TUNE = {
-    pick: 0.63, deep: 0.7, digs: 3, slot: 0.4,   // how often picks are right, how many you can dig into, and the most the button puts in one
-    trial: { right: 0.72, swing: 0.15, chance: 0.6 },
+    pick: 0.6, deep: 0.66, digs: 3, slot: 0.4,   // how often picks are right, how many you can dig into, and the most the button puts in one
+    trial: { right: 0.68, swing: 0.15, chance: 0.6 },
     report: { turns: 2, bonus: 5000, flow: 0.03, contacts: 2 },
     deal: { start: 5000, grow: 2.1, rounds: 5, live: 0.8, liveBad: 0.5, fund: 0.005 },
     plays: { rates: 0.5, inflation: 0.6, economy: 0.1, job: 0.4 },   // how much of the fund (or, before it, of your money) each of the economist's trades uses
     jump: { size: 0.5, from: 3, to: 4, odds: 0.28, usual: 0.18 },   // after rates jump this many points, a recession in the next year is likelier this many turns later
-    client: { meets: 2, size: 8e5, fund: 0.03 },
+    client: { meets: 2, size: 5e5, fund: 0.015, dinner: 0.02 },
     site: { down: 0.3, gain: 1.3, turns: 3, over: 0.18, most: 2 },
     startup: { share: 0.02, least: 4000 },
+    // What the bank that lends to your fund wants you to own yourself, as a share of each position. Bigger positions need more.
+    lender: { steps: [[0.15, 0.4], [0.25, 0.5], [1, 0.75]], index: 0.4, bonds: 0.1, hedge: 0.25, most: 0.95, cost: 0.02, sells: 0.5 },
+    // What investors look at: return for the risk you took against the market's, over the last five years, and how far you've fallen
+    trust: { turns: 10, settle: 4, flow: 0.3, leave: 0.1, first: 0.5, loss: 0.2, falls: [[0.3, 0.2], [0.2, 0.07]], called: 0.1, close: 0.5, away: 6, back: 0.4 },
   };
   const INDEX = "Whole market", BONDS = "Government bonds";   // two things you can always own
   const isWide = (n) => n === INDEX || n === BONDS;
@@ -65,7 +69,7 @@ const Engine = (() => {
   const SHOP = { open: 40000, max: 8, first: 29000, each: 6200, fade: 0.93, manager: 9000, worth: 4,
     ups: { goods: { name: "Better products", cost: 36000, does: "Every shop earns 15% more." }, cards: { name: "Loyalty cards", cost: 30000, does: "You win a few customers every six months." }, online: { name: "Online orders", cost: 60000, does: "Sales rise 8%, and recessions hurt half as much." } },
     city: { needs: 4, cost: 350000, each: 34000, fade: 0.95, max: 12, worth: 6 },
-    franchise: { needs: 3, cost: 600000, pays: 9000, max: 500, worth: 8 },
+    franchise: { needs: 3, cost: 600000, pays: 6000, max: 150, worth: 8 },
     list: { needs: 1e6, worth: 11, fee: 0.07 } };
   const TEAM = {
     research: { name: "Researchers", costs: [60000, 240000, 900000], does: "Each one covers an industry and tells you which stocks should beat the market. They're right about 6 times in 10, and more often when you dig deeper." },
@@ -284,7 +288,7 @@ const Engine = (() => {
     g.rumors = null;
     if (g.job === "bank") {
       const real = g.companies.filter((c) => D.stocks[c.name].event === "bought").map((c) => c.name), fake = pick(g, g.companies.filter((c) => !real.includes(c.name))).name;
-      g.rumors = [...(rand(g) < 0.85 ? real : []), ...(rand(g) < 0.12 ? [fake] : [])];
+      g.rumors = [...(rand(g) < 0.85 ? real : []), ...(rand(g) < 0.18 ? [fake] : [])];
     }
   }
   // Who tells you which stocks should beat the market. Works out the same answer however often it runs.
@@ -440,7 +444,7 @@ const Engine = (() => {
   function place(g, x) {
     const own = mine(g), names = x.legs.map(([n]) => n), total = g.fund ? TUNE.plays[x.k] : TUNE.plays.job, ups = x.legs.filter((l) => l[1] > 0).length, sides = (ups ? 1 : 0) + (ups < names.length ? 1 : 0), want = Object.fromEntries(x.legs.map(([n, side]) => [n, side * Math.min(limit(n), Math.max(0.01, Math.floor(100 * total / sides / (side > 0 ? ups : names.length - ups)) / 100))])), takes = Object.values(want).reduce((t, w) => t + Math.abs(w), 0);   // the same amount on each side
     // Make room by trimming everything else evenly
-    const rest = own.filter((n) => !names.includes(n)), used = rest.reduce((t, n) => t + Math.abs(weight(g, n)), 0), room = (g.fund ? RULES.maxTotal : 1) - takes, k = used > room ? room / used : 1;
+    const rest = own.filter((n) => !names.includes(n)), used = rest.reduce((t, n) => t + Math.abs(weight(g, n)), 0), room = (g.fund ? maxTotal(g) : 1) - takes, k = used > room ? room / used : 1;
     let any = false; if (k < 1) for (const n of rest) any = setWeight(g, n, g.fund ? Math.trunc(weight(g, n) * k * 100) / 100 : weight(g, n) * k) || any;
     for (const n of names) any = setWeight(g, n, want[n]) || any; return any;
   }
@@ -535,7 +539,7 @@ const Engine = (() => {
   // ---------- start ----------
   function newGame(seed, job, avoid = []) {   // avoid = companies from your last games
     const g = {
-      v: 5, stage: "pay", fund: null, seed, rng: seed | 0, job, turn: -RULES.warmup, cash: RULES.startCash, pay: JOBS[job].pay, costs: JOBS[job].costs || RULES.costs,
+      v: 6, stage: "pay", fund: null, seed, rng: seed | 0, job, turn: -RULES.warmup, cash: RULES.startCash, pay: JOBS[job].pay, costs: JOBS[job].costs || RULES.costs,
       focus: (JOBS[job].focus.pay[0] || [null])[0], shop: job === "owner" ? { n: 1, customers: 1 } : null, students: 0, covered: [], calls: {}, callLog: [0, 0],
       homeIndex: { 5: 1, 6: 1, 7: 1 }, hold: {}, paid: {}, homes: [], listings: [], contacts: 0,
       record: { turns: 0, last: [] }, why: { economy: 0, picks: 0, luck: 0 },
@@ -547,12 +551,20 @@ const Engine = (() => {
     for (const list of [["food", "power", "health", "telecom"], ["chips", "software", "biotech", "aerospace"], ["energy", "mining", "farming"], ["banks", "insurers", "building"]]) if (!list.some((k) => chosen.has(k))) chosen.add(pick(g, list));
     while (chosen.size < RULES.industries) chosen.add(pick(g, keys));
     for (const key of keys.filter((k) => chosen.has(k))) g.sectors[key] = { key, turns: INDUSTRIES[key].cycles.map(() => rand(g) * 2 * Math.PI), past: [] };
-    for (const key of Object.keys(g.sectors)) for (let i = 0; i < 2; i++) { const c = makeCompany(g, key, new Set(g.companies.map((x) => x.name))); c.since = -RULES.warmup; c.prices = [r4(c.price)]; g.companies.push(c); }
+    for (const key of Object.keys(g.sectors)) for (let i = 0; i < RULES.each; i++) { const c = makeCompany(g, key, new Set(g.companies.map((x) => x.name))); c.since = -RULES.warmup; c.prices = [r4(c.price)]; g.companies.push(c); }
     for (; g.turn < 0; g.turn++) { const left = live(g, decide(g, g.turn)); g.turn++; replace(g, left); g.turn--; }
     for (const c of g.companies) c.fresh = false;
     g.gone = {};
     newListings(g); newClues(g); startLog(g);
     return g;
+  }
+
+  // Skip the job years: five of them go by in an index fund, and you end up with enough to open a fund
+  function skipAhead(g) {
+    if (g.turn || g.fund) return false; const K = RULES.skip;
+    for (let i = 0; i < K.turns; i++) { g.cash = K.money; const two = { teacher: "mentor", sales: "meet" }[g.job]; if (two && i % 3) setFocus(g, two); else if (two) setFocus(g, JOBS[g.job].focus.pay[0][0]); endTurn(g); }
+    g.cash = K.money; g.homes = []; g.hold = {}; g.paid = {}; g.why = { economy: 0, picks: 0, luck: 0 }; g.best = g.worst = null; g.record = { turns: RULES.recordTurns, last: [[0, 0]] }; g.skipped = true; g.recap = null;
+    g.path = g.path.map((_, i) => Math.round(RULES.startCash * (netWorth(g) / RULES.startCash) ** (i / K.turns))); startLog(g); return true;
   }
 
   // ---------- money ----------
@@ -581,13 +593,22 @@ const Engine = (() => {
     g.cash += dollars; return true;
   }
   const limit = (n) => (isWide(n) ? RULES.maxWide : RULES.maxBet);
+  const maxTotal = (g) => (g.fund.shut ? 1 : RULES.maxTotal);   // after a fund closes, nobody lends to you for a while
+  // The most you can have in one position on one side (1 = for, -1 = against), given everything else you hold
+  function most(g, n, side) {
+    const old = g.fund.bets[n] || 0, room = maxTotal(g) - (bets(g).total - Math.abs(old)); let w = Math.max(0, Math.min(limit(n), Math.floor(room * 100 + 1e-6) / 100));
+    const rest = { ...g.fund.bets }; delete rest[n];
+    while (w > 0) { const L = lender(rest, n, side * w); if (!L.borrows || L.need <= TUNE.lender.most + 1e-9) break; w = Math.round(w * 100 - 1) / 100; }
+    return w;
+  }
   // One control for everything: make this position w of your money (or of the fund)
   function setWeight(g, n, w) {
     if (g.over) return false;
     w = Math.round(w * 100) / 100;
     if (!g.fund) return trade(g, n, clamp(w, 0, 1) * investable(g) - (g.hold[n] || 0));
-    const old = g.fund.bets[n] || 0, room = RULES.maxTotal - (bets(g).total - Math.abs(old)), top = Math.min(limit(n), Math.floor(room * 100 + 1e-6) / 100);
-    w = clamp(w, -top, top); if (w === old) return false;
+    const old = g.fund.bets[n] || 0;
+    if (w && !(Math.sign(w) === Math.sign(old) && Math.abs(w) < Math.abs(old))) w = Math.sign(w) * Math.min(Math.abs(w), most(g, n, Math.sign(w)));   // making a bet smaller is always fine
+    if (w === old) return false;
     if (w === 0) delete g.fund.bets[n]; else g.fund.bets[n] = w;
     return true;
   }
@@ -642,6 +663,10 @@ const Engine = (() => {
   }
 
   // ---------- your fund ----------
+  function crowding(g) {   // the share of your edge that gets lost because your positions are so big
+    const room = RULES.bigBet * (1 + g.fund.team.traders), size = fundSize(g); let lost = 0, all = 0;
+    for (const n in g.fund.bets) if (!isWide(n)) { const w = Math.abs(g.fund.bets[n]), x = w * size; lost += w * x / (x + room); all += w; } return all ? lost / all : 0;
+  }
   const FEES = { yearly: [0.01, 0.02, 0.03], profit: [0.10, 0.20, 0.30] };
   const fundSize = (g) => g.fund.outside + g.fund.mine;
   function raiseQuote(g, yearly, profit, share) {
@@ -674,6 +699,53 @@ const Engine = (() => {
     g.cash -= dollars; g.fund.mine += dollars;
     return true;
   }
+  // ---------- risk ----------
+  // The bank needs you to own part of every position. Longs and shorts offset each other, so a hedged fund needs less.
+  const needs = (n, w) => w * (n === INDEX ? TUNE.lender.index : n === BONDS ? TUNE.lender.bonds : TUNE.lender.steps.find(([top]) => w <= top + 1e-9)[1]);
+  function lender(b, n = null, w = 0) {   // need = the share of the fund the bank holds on to. fall = the loss that sets off a margin call
+    let long = 0, short = 0, A = 0, B = 0; const add = (k, x) => { if (x > 0) { long += x; A += needs(k, x); } else if (x < 0) { short -= x; B += needs(k, -x); } };
+    for (const k in b) add(k, b[k]); if (n) add(n, w);
+    const total = long + short, borrows = total > 1.001 || short > 0.001, need = Math.max(A, B) + TUNE.lender.hedge * Math.min(A, B), tilt = total ? (long - short) / total ** 2 : 0;
+    return { borrows, need: borrows ? need : 0, total, fall: borrows && need > 0 ? Math.max(-1, (need - 1) / (1 - need * tilt)) : null };
+  }
+  // What can hit many positions at once: the market, interest rates, inflation and home prices, and how they have moved together since 1975
+  const FACTORS = ["market", "rates", "inflation", "homes"];
+  const SHOCKED = HIST.map((r, i) => [r[2], (HIST[i + 1] || r)[4] - r[4], r[3] - 0.017, (r[5] + r[6] + r[7]) / 3 - 0.024]);
+  const TOGETHER = (() => { const n = SHOCKED.length, avg = FACTORS.map((_, k) => SHOCKED.reduce((x, r) => x + r[k], 0) / n); return FACTORS.map((_, a) => FACTORS.map((_, b) => SHOCKED.reduce((x, r) => x + (r[a] - avg[a]) * (r[b] - avg[b]), 0) / (n - 1))); })();
+  // How far an industry's own cycle usually moves its stocks in six months
+  const ownCycle = (k) => Math.hypot(RULES.cycle * Math.hypot(...INDUSTRIES[k].cycles.map(([len, swing]) => swing * Math.SQRT2 * Math.sin(Math.PI / len))), 0.03);
+  function reads(g) {   // what each thing you can hold is tied to
+    const all = g.companies, avg = (f) => all.reduce((x, c) => x + f(c), 0) / all.length, beta = avg((c) => c.beta), mid = { rates: avg((c) => INDUSTRIES[c.ind].rates), inflation: avg((c) => INDUSTRIES[c.ind].inflation), homes: avg((c) => INDUSTRIES[c.ind].homes) };
+    const out = { [INDEX]: { f: [1, 0, 0, 0], own: 0 }, [BONDS]: { f: [0, -0.065, 0, 0], own: 0 } };
+    for (const c of all) {
+      const I = INDUSTRIES[c.ind], tight = cover(g, c), trial = (g.trials || []).find((t) => t.n === c.name), bust = tight < 1.9 ? (tight < 1.2 ? 0.25 : 0.08) : 0;
+      out[c.name] = { ind: c.ind, f: [(c.beta / beta) * (c.debt > 4 ? 1.15 : 1), I.rates - mid.rates, I.inflation - mid.inflation, I.homes - mid.homes],
+        own: Math.sqrt(c.luck ** 2 + 0.06 ** 2 + bust * 0.8 + (trial ? 4 * TUNE.trial.swing ** 2 * trial.odds * (1 - trial.odds) : 0)) };
+    }
+    return out;
+  }
+  function risk(g, b = g.fund ? g.fund.bets : Object.fromEntries(Object.keys(g.hold).map((n) => [n, weight(g, n)]))) {
+    const R = reads(g), f = [0, 0, 0, 0], inds = {}; let own = 0, total = 0, square = 0, big = null;
+    for (const n in b) { const w = b[n], x = R[n]; if (!x || !w) continue; x.f.forEach((v, k) => { f[k] += w * v; }); if (x.ind) inds[x.ind] = (inds[x.ind] || 0) + w; own += (w * x.own) ** 2; total += Math.abs(w); square += w * w; if (!isWide(n) && (!big || Math.abs(w) > Math.abs(big.w))) big = { n, w }; }
+    const parts = FACTORS.map((k, a) => ({ k, x: f[a], v: f[a] * TOGETHER[a].reduce((t, c, j) => t + c * f[j], 0) }));
+    for (const k in inds) parts.push({ k, ind: true, x: inds[k], v: (inds[k] * ownCycle(k)) ** 2 });
+    parts.push({ k: "own", v: own }); const v = Math.max(0, parts.reduce((t, p) => t + p.v, 0));
+    for (const p of parts) p.share = v > 0 ? p.v / v : 0;
+    const shared = parts.filter((p) => p.k !== "own" && p.k !== "market").sort((a, c) => c.v - a.v)[0];
+    return { half: Math.sqrt(v), vol: Math.sqrt(2 * v), market: f[0], f, parts, shared: shared && shared.share > 0.02 ? shared : null, big, total, bets: square ? total * total / square : 0 };
+  }
+  // What one real half-year since 1975 would do to what you hold now. Only things that hit everyone: no company news.
+  const stress = (r, i) => r.f.reduce((t, x, k) => t + x * SHOCKED[i][k], 0);
+  const halfYear = (year, half) => HIST.findIndex((h) => h[0] === year && h[1] === half);
+  function worstCase(r) { let at = 0; for (let i = 1; i < HIST.length; i++) if (stress(r, i) < stress(r, at)) at = i; return { i: at, year: HIST[at][0], half: HIST[at][1], move: stress(r, at) }; }
+  // Sharpe ratio: what you made above cash, divided by how much it jumped around. Both are for a year.
+  const ratio = (list, pad = 0) => { const n = list.length; if (n < 2) return 0; const avg = list.reduce((a, b) => a + b, 0) / n, sd = Math.sqrt((list.reduce((a, b) => a + (b - avg) ** 2, 0) + pad * 0.08 ** 2) / (n - 1 + pad)); return sd > 0 ? Math.SQRT2 * avg / sd : 0; };
+  function record(f, turns = TUNE.trust.turns) {
+    const h = f.history.slice(-turns), n = h.length, mean = (g) => h.reduce((x, r) => x + g(r), 0) / Math.max(1, n), over = h.map((r) => r[0] - (r[2] || 0)), market = h.map((r) => r[1] - (r[2] || 0)), beta = mean((r) => r[3] ?? 1);
+    // Alpha: what's left after taking away what your market exposure would have made on its own. Borrowing more doesn't add any.
+    const alpha = over.map((x, i) => x - beta * market[i]);
+    return { n, sharpe: ratio(over), market: ratio(market), beta, alpha: 2 * alpha.reduce((a, b) => a + b, 0) / Math.max(1, n), edge: ratio(alpha, 2) * n / (n + TUNE.trust.settle), fall: 1 - f.nav / f.high, worst: f.worstFall || 0 };
+  }
   const KINDS = { economy: ["market", "industry"], picks: ["profits", "price", "mood"], luck: ["luck"] };
   const kind = (parts, k) => KINDS[k].reduce((x, p) => x + parts[p], 0);
   function runFund(g, now, moves, recap, events) {
@@ -684,11 +756,18 @@ const Engine = (() => {
       gain += w * m.total; for (const k in by) by[k] += w * kind(m.parts, k);
       remember(g, m.name, w, m.total, size * w * m.total);
     }
-    // Big funds move prices when they trade, so good ideas earn them less
-    const big = RULES.bigFund * (1 + f.team.traders), tooBig = by.picks > 0 ? -by.picks * size / (size + big) : 0;
+    // Big positions move prices when they trade, so good ideas earn less. Ten small positions are easier to trade than one huge one.
+    const tooBig = by.picks > 0 ? -by.picks * crowding(g) : 0;
     const idle = 1 - b.long + b.short;
     const interest = (idle >= 0 ? idle * savingsRate(g) : idle * borrowRate(g)) / 200 - b.short * RULES.shortFee / 200;
-        const gross = Math.max(-1, gain + tooBig + interest);
+    const free = Math.max(-1, gain + tooBig + interest);
+    // How low the fund got along the way. If it fell far enough, the bank sold half of everything at the bottom.
+    const K = risk(g), half = K.half, L = lender(f.bets), low = (free - Math.sqrt(free * free - 2 * half * half * Math.log(1 - rand(g)))) / 2;
+    const called = L.fall !== null && low <= L.fall, gross = called ? Math.max(-1, L.fall - TUNE.lender.cost * L.total + (free - L.fall) * (1 - TUNE.lender.sells)) : free;
+    if (called) {
+      for (const n of Object.keys(f.bets)) { const w = Math.trunc(f.bets[n] * (1 - TUNE.lender.sells) * 100) / 100; if (w) f.bets[n] = w; else delete f.bets[n]; }
+      f.calls = (f.calls || 0) + 1; events.push(`Margin call. Your fund was down ${Math.round(-L.fall * 100)}%, so the bank sold half of everything you held.`);
+    }
 
     // Fees. The profit fee only counts gains above the fund's best level so far.
     const start = f.outside, before = f.nav, yearlyFee = f.yearly / 2;
@@ -706,20 +785,28 @@ const Engine = (() => {
     const profit = feeYear + feeProfit - office, tax = Math.max(0, profit) * RULES.tax, pay = profit - tax;
     g.cash += pay; f.fees += pay; f.lastPay = Math.max(0, pay);
 
-    // Investors compare you with an index fund over the last year, and losses scare them
-    f.history.push([net, now.market]);
-    const last = f.history.slice(-2), grow = (k) => last.reduce((x, h) => x * (1 + h[k]), 1), ahead = grow(0) - grow(1), sales = g.job === "sales";
-    let rate = 0.008 * (g.rep || 0) + 2 * ahead + 0.4 * Math.min(0, net) + 0.04 * bell(g) + (sales && g.focus === "raise" ? 0.05 : 0);
-    if (f.nav < 0.75 * f.high && ahead < 0) rate -= 0.15;
+    // Investors pay for alpha, and big falls scare them
+    const T = TUNE.trust, sales = g.job === "sales", grow = (k) => f.history.slice(-2).reduce((x, h) => x * (1 + h[k]), 1);
+    f.history.push([net, now.market, savingsRate(g) / 200, r4(K.market)]); f.worstFall = Math.max(f.worstFall || 0, 1 - f.nav / f.high);
+    const ahead = grow(0) - grow(1), rec = record(f), fell = T.falls.find(([x]) => rec.fall > x);
+    let rate = 0.008 * (g.rep || 0) + (rec.edge > 0 ? T.flow : T.leave) * clamp(rec.edge, -1, 1.5) + T.loss * Math.min(0, net) + 0.03 * bell(g) + (sales && g.focus === "raise" ? TUNE.client.dinner : 0) - (called ? T.called : 0) - (fell ? fell[1] : 0);
     rate *= rate < 0 ? (1 - 0.18 * f.team.relations) * (sales && g.focus === "calm" ? 0.5 : 1) : 1 + 0.12 * f.team.relations;
     rate = clamp(rate, -0.6, 0.5);
     let flow = f.outside * rate;
-    if (ahead > 0.02) flow += f.first * clamp(ahead, 0, 0.3) * (0.5 + g.contacts / 60);
-    if (start > 0 && f.outside + flow < RULES.minFund) { flow = -f.outside; g.clients = []; events.push("Your last investors left. You took your old job back, and you still run your own money."); }
+    if (start > 0 && rec.edge > 0.05) flow += f.first * T.first * clamp(rec.edge, 0, 1) * (0.5 + g.contacts / 60);
+    const closed = start > 0 && rec.fall >= T.close;
+    if (closed || (start > 0 && f.outside + flow < RULES.minFund)) {
+      flow = -f.outside; g.clients = []; f.shut = T.away; f.closed = (f.closed || 0) + 1;
+      events.push(closed ? "Your fund lost half its value from its best day, so investors closed it. Nobody will lend to you or invest with you for three years." : "Your last investors left, so your fund closed. You took your old job back, and you still run your own money. It'll be three years before anyone invests with you again.");
+      const k = bets(g).total; if (k > 1) for (const n of Object.keys(f.bets)) f.bets[n] = Math.trunc(f.bets[n] / k * 100) / 100;
+    } else if (f.shut && --f.shut < 1) {   // a second chance, with less money and a clean record
+      f.shut = 0; f.nav = 1; f.high = 1; f.history = []; flow = T.back * raiseQuote(g, f.yearly, f.profit, 0.5);
+      events.push(`People are ready to give you another chance. Investors put ${money(flow)} into your fund.`);
+    }
     const wish = clientWishes(g, net, b, events); flow = Math.max(-f.outside, flow - wish);
     f.outside += flow; f.peak = Math.max(f.peak, f.outside);
     by.picks += tooBig; for (const k in by) f[k] = (f[k] || 0) + size * by[k];
-    recap.fund = Object.assign(out, by, { gross, net, tooBig, interest, feeYear, feeProfit, office, team, tax, pay, ahead, flow, own });
+    recap.fund = Object.assign(out, by, { gross, net, called, lost: gross - free, low, edge: rec.edge, closed, tooBig, interest, feeYear, feeProfit, office, team, tax, pay, ahead, flow, own });
   }
 
   // ---------- history: what you did each turn ----------
@@ -786,7 +873,7 @@ const Engine = (() => {
       m.value = g.hold[m.name] || 0; m.bet = g.fund ? g.fund.bets[m.name] || 0 : 0;
       const own = m.value > 0 || m.bet, call = g.calls[m.name];
       if (call) { g.callLog[1]++; if (call.up === m.total > now.market) g.callLog[0]++; m.call = call.up; }
-      if (m.event === "bought") events.push(`${m.name} was bought by a bigger company at ${Math.round(m.total * 100)}% ${m.total >= 0 ? "more" : "less"} than its old price.`);
+      if (m.event === "bought") events.push(`${m.name} was bought by a bigger company at ${Math.abs(Math.round(m.total * 100))}% ${m.total >= 0 ? "more" : "less"} than its old price.`);
       else if (m.event === "bust") events.push(`${m.name} couldn't pay its lenders and went bankrupt.`);
       else if (m.event && own) events.push(`${m.name} ${m.event}. Nobody saw it coming.`);
     }
@@ -883,10 +970,11 @@ const Engine = (() => {
   }
   const money = (x) => (x < 0 ? "\u2212$" : "$") + Math.abs(Math.round(x)).toLocaleString("en-US");
 
-  return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, endTurn, keepGoing, openFund, canOpen, retire,
+  return { RULES, JOBS, SEES, SHOP, TEAM, PLACES, SHAPE, FEES, INDUSTRIES, COMPANIES, PHASES, INDEX, BONDS, HIST, newGame, skipAhead, endTurn, keepGoing, openFund, canOpen, retire,
     choices, setFocus, setCover, coverage, forecast, rumors, shopProfit, shopCost, shopWorth, openShop, sellShops, fixHome, fixCost, RENTS, setRent, borrow, cashOut, cutRate, cutCost, canCut, downPay, hire, payroll, teamCost,
     TUNE, research, dig, digsLeft, shopParts, shopOwn, shopPay, shopPrice, upCost, cityCost, cityEach, franchiseCost, buyUp, canCity, openCity, canFranchise, franchise, setPace, canList, listShop, sellShare,
     study, verdict, canStudy, fileReport, setDeal, dealFee, dealLives, ideas, playIdea, slowdown, setLead, WISHES, leadSize, SITES, siteCost, siteNeeds, startSite, backStartup,
+    risk, lender, most, crowding, stress, halfYear, worstCase, record, maxTotal, reads,
     trade, setWeight, weight, clearAll, evenOut, investCash, followCalls, setAuto, investable, limit, isWide, bets, fundSize, raiseQuote, moveMoney,
     buyHome, listHome, homeCost, homeBlock, homeIncome, goals, netWorth, stockValue, homeValue, debt, vsMarket, pe, fairPe, normal, cover, salesGrowth, levelOf, longRun, byName, period, phaseOf, bondReturn,
     rateNow, mortgageRate, borrowRate, savingsRate, shuffleHistory, summary, actions, yearsLived, age, money };

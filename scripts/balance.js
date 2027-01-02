@@ -1,6 +1,6 @@
 // Who wins with each job.  node scripts/balance.js [games] [jobs]
 const E=require('../engine.js'),R=require('../race.js'),N=+process.argv[2]||150,J=(process.argv[3]||Object.keys(E.JOBS).join()).split(','),only=process.argv[4]&&process.argv[4].split(',');
-for(const kv of (process.env.T||'').split(',').filter(Boolean)){const [k,v]=kv.split('=');const p=k.split('.');let o=p[0]==='S'?(p.shift(),E.SHOP):p[0]==='J'?(p.shift(),E.JOBS):E.TUNE;while(p.length>1)o=o[p.shift()];o[p[0]]=+v}
+for(const kv of (process.env.T||'').split(',').filter(Boolean)){const [k,v]=kv.split('=');const p=k.split('.');let o=p[0]==='R'?(p.shift(),E.RULES):p[0]==='S'?(p.shift(),E.SHOP):p[0]==='J'?(p.shift(),E.JOBS):E.TUNE;while(p.length>1)o=o[p.shift()];o[p[0]]=+v}
 const mk=s=>{let x=s|0;return()=>((x=(Math.imul(x,1103515245)+12345)&0x7fffffff)/0x7fffffff)};
 const team=g=>{const size=E.fundSize(g),lv=size>6e8?3:size>1.5e8?2:size>4e7?1:0;for(const k in g.fund.team){while(g.fund.team[k]<lv)if(!E.hire(g,k,1))break;while(g.fund.team[k]>lv)if(!E.hire(g,k,-1))break}if(g.cash>3*g.costs)E.moveMoney(g,g.cash-3*g.costs)};
 const spread=g=>{E.clearAll(g);E.setWeight(g,E.INDEX,1)};
