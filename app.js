@@ -1,7 +1,7 @@
 // Everything you see. The rules are in engine.js.
 {
 const E = Engine, $ = E.money, app = document.getElementById("app"), nav = document.querySelector(".site nav"), KEY = "race-to-a-billion", STATS = KEY + "-stats", SEEN = KEY + "-seen", ROLE = Object.keys(ROLES);
-let g = null, undo = [], asking = false, fees = null, tab = "invest", side = null, looking = null, turnPicked = null, role = "owner", rolling = null, lastSide = null;
+let g = null, slide = null, undo = [], asking = false, fees = null, tab = "invest", side = null, looking = null, turnPicked = null, role = "owner", rolling = null, lastSide = null;
 // side = what the panel shows: null for the last six months, or "co:name", "ind:key", "eco", "rev". looking = the history page.
 const still = () => matchMedia("(prefers-reduced-motion:reduce)").matches, narrow = () => innerWidth <= 1080;
 const store = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -149,13 +149,13 @@ const ecoLine = () => `<button class="eco" data-side="eco">The economy is ${ECO[
 // ---------- the game: one control for every position ----------
 const holdings = () => (g.fund ? Object.entries(g.fund.bets) : Object.entries(g.hold)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
 const amount = (n, w = E.weight(g, n)) => (g.fund ? (Math.abs(w) < 0.005 ? "No bet" : `${Math.round(Math.abs(w) * 100)}% ${w > 0 ? "for" : "against"}`) : w * E.investable(g) < 1 ? "$0" : `${tiny(w * E.investable(g))} <em>${Math.round(w * 100)}%</em>`);
-const fill = (w, max) => (g.fund ? `--a:${50 + Math.min(0, w / max) * 50}%;--b:${50 + Math.max(0, w / max) * 50}%` : `--a:0%;--b:${Math.min(100, w * 100)}%`);
-const PRE = (n) => (g.fund ? (E.isWide(n) ? [-1, -0.5, 0, 0.5, 1] : [-0.15, -0.05, 0, 0.05, 0.15]) : [0, 0.1, 0.25, 0.5, 0.75, 1]), preName = (w) => (g.fund ? (w === 0 ? "None" : `${Math.round(Math.abs(w) * 100)}%`) : w === 0 ? "None" : w === 1 ? "All cash" : w * 100 + "%");
+const fill = (w, max) => { const t = g.fund ? 50 + w / max * 50 : Math.min(100, w * 100); return g.fund ? `--a:${Math.min(50, t)}%;--b:${Math.max(50, t)}%;--t:${t}%` : `--a:0%;--b:${t}%;--t:${t}%`; };
+const PRE = (n) => (g.fund ? (E.isWide(n) ? [-1, -0.5, 0, 0.5, 1] : [-0.4, -0.2, 0, 0.2, 0.4]) : [0, 0.1, 0.25, 0.5, 0.75, 1]), preName = (w) => (g.fund ? (w === 0 ? "None" : `${Math.round(Math.abs(w) * 100)}%`) : w === 0 ? "None" : w === 1 ? "All cash" : w * 100 + "%");
 function control(n) {   // minus, a bar that shows what you have, plus. The set amounts go under it
   const w = E.weight(g, n), max = g.fund ? E.limit(n) : 1, top = g.fund ? E.most(g, n, 1) : 1, low = g.fund ? E.most(g, n, -1) : 0, more = g.fund ? w < 0 || top > w + 0.004 : g.cash >= 1, less = g.fund ? w > 0 || low > -w + 0.004 : (g.hold[n] || 0) > 0;
   const step = (by, on, label, sign) => `<button data-step="${by}" data-n="${n}" ${on ? "" : "disabled"} aria-label="${label} ${n}">${sign}</button>`;
-  const set = PRE(n).map((x) => { const v = x, on = x === 1 ? g.cash < 1 && w > 0.5 : Math.abs(w - v) < 0.006, no = g.fund ? (v > Math.max(w, 0) + 0.006 ? top < v - 0.006 : v < Math.min(w, 0) - 0.006 && low < -v - 0.006) : v > w + 0.006 && g.cash < 1, side = g.fund && x ? (x < 0 ? "vs" : "for") : "", look = side || (x ? "" : "zero"); return `<button class="${look}" data-set="${v}" data-n="${n}" aria-pressed="${on}" ${side ? `aria-label="${preName(x, n)} ${x < 0 ? "against" : "for"} ${n}"` : ""} ${no ? "disabled" : ""}>${g.fund && x ? (x < 0 ? minus : "+") : ""}${preName(x, n)}</button>`; }).join("");
-  return `<div class="ctl">${step(-0.05, less, g.fund ? "Bet less on, or against," : "Sell some", minus)}<div class="pill ${Math.abs(w) < 0.004 ? "none" : w < 0 ? "vs" : ""}" data-pill="${n}" style="${fill(w, max)}"><span>${amount(n)}</span></div>${step(0.05, more, g.fund ? "Bet more on" : "Buy some", "+")}</div><div class="pre" role="group" aria-label="Set ${n}">${set}</div>`;
+  const set = PRE(n).map((x) => { const v = x, on = x === 1 ? g.cash < 1 && w > 0.5 : Math.abs(w - v) < 0.006, no = g.fund ? (v > Math.max(w, 0) + 0.006 ? top < v - 0.006 : v < Math.min(w, 0) - 0.006 && low < -v - 0.006) : v > w + 0.006 && g.cash < 1, side = g.fund && x ? (x < 0 ? "vs" : "for") : "", look = side || (x ? "" : "zero"); return `<button class="${look}" data-set="${v}" data-n="${n}" aria-pressed="${on}" ${side ? `aria-label="${preName(x, n)} ${x < 0 ? "against" : "for"} ${n}"` : ""} ${no ? `disabled${g.fund ? ' title="The bank won\'t lend you that much"' : ""}` : ""}>${g.fund && x ? (x < 0 ? minus : "+") : ""}${preName(x, n)}</button>`; }).join("");
+  return `<div class="ctl">${step(-0.05, less, g.fund ? "Bet less on, or against," : "Sell some", minus)}<div class="pill ${Math.abs(w) < 0.004 ? "none" : w < 0 ? "vs" : ""} ${slide?.n === n ? "drag" : ""}" data-pill="${n}" role="slider" tabindex="0" aria-label="How much in ${n}" aria-valuemin="${g.fund ? -max * 100 : 0}" aria-valuemax="${max * 100}" aria-valuenow="${Math.round(w * 100)}" style="${fill(slide?.n === n ? slide.at : w, max)}"><span>${amount(n)}</span></div>${step(0.05, more, g.fund ? "Bet more on" : "Buy some", "+")}</div><div class="pre" role="group" aria-label="Set ${n}">${set}</div>`;
 }
 // A row says what it is, how it did, and how much you have. Everything else is one tap away.
 const cell = (n, mv, does, tone2 = "") => `<div class="co ${side === "co:" + n ? "sel" : ""}" data-key="${n}"><div class="hd"><button class="nm" data-side="co:${n}" aria-expanded="${side === "co:" + n}">${n}</button><span class="mv">${mv}</span></div><span class="clue ${tone2}">${does}</span>${control(n)}</div>`;
@@ -335,7 +335,7 @@ function goalsBox() {   // the money bar, plus only what's still missing
 function review() {
   const r = g.recap;
   if (!r) return g.fund ? `<h2 class="t">Your fund is open</h2><p style="margin-top:8px">Press + to bet a stock will rise, or ${minus} to bet it will fall. Investors pay for alpha, which is what you make beyond what the market gave you. Borrowing more doesn't add any.</p>`
-    : `<h2 class="t">Your first six months</h2><ol class="how1"><li>Tap a company to see how it's doing.</li><li>Pick an amount, then press + or ${minus} to adjust it.</li><li>Press Next six months.</li></ol>${goalsBox()}`;
+    : `<h2 class="t">Your first six months</h2><ol class="how1"><li>Tap a company to see how it's doing.</li><li>Pick an amount, then drag the bar to adjust it.</li><li>Press Next six months.</li></ol>${goalsBox()}`;
   const d = r.after - r.before, { f, made, list, say } = madeOf(r), max = Math.max(...list.map((m) => Math.abs(made(m))), 1e-9), rest = r.moves.filter((m) => !list.includes(m) && !E.isWide(m.name)).sort((a, b) => b.total - a.total), line = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
   const risky = f && !narrow() ? `<div class="cut"></div>${riskBox()}<div class="cut"></div><h3>What moved your fund</h3>` : "";
   return `<h2 class="t">Last six months<br><span class="${tone(d)}">${plus(d)}</span></h2><p class="soft" style="margin-top:6px">${f ? `Your fund ${pct(f.net, 1)}, market ${pct(r.market, 1)}` : `The market moved ${pct(r.market)}`}</p>${events(r)}${risky}
@@ -499,7 +499,7 @@ function how() {
   ${card("price", "Cheap or expensive", "A low P/E can mean profits are about to drop. Check the P/E on a normal year's profits.", "A homebuilder looks cheap at its peak and expensive at its low")}
   ${card("mood", "Mood", "Winners often keep going for a while. Once everyone loves a stock, bad news hits it much harder.", "A stock climbs, everyone loves it, then one bad headline drops it")}
   ${card("luck", "Luck", "It's the biggest part of any one stock's move. Own several, so one surprise can't sink you.", "Luck moves one stock up to 14 percent either way, and ten stocks about 5 percent")}</ul>
-  <div class="cols"><section><h2>Buying and selling</h2><p>Pick an amount under any company, like 25% or all your cash. Press + and ${minus} to adjust it. There are no fees, and you can undo anything until you press Next six months.</p><p>Picks are right about 6 times in 10. Dig deeper into 3 companies a turn to get closer to 7. Follow the picks puts part of your money in each pick and the rest in the whole market.</p></section>
+  <div class="cols"><section><h2>Buying and selling</h2><p>Pick an amount under any company, like 25% or all your cash. Drag the bar to change it, or press + and ${minus}. There are no fees, and you can undo anything until you press Next six months.</p><p>Picks are right about 6 times in 10. Dig deeper into 3 companies a turn to get closer to 7. Follow the picks puts part of your money in each pick and the rest in the whole market.</p></section>
   <section><h2>Running your fund</h2><p>Bet for a stock if you think it will rise, or against it if you think it will fall. You can put up to 40% on one stock and 200% in total. Anything past 100% is borrowed.</p><p>Investors pay for alpha: what you make beyond what your market exposure would have made by itself. Big positions also cost more to trade than small ones, so ten good ideas beat one.</p></section>
   <section><h2>Risk and margin calls</h2><p>The bank wants you to own 40% of any position up to 15% of the fund, half of one up to 25%, and three quarters of anything bigger. Bets for and against offset each other, so a hedged fund needs less.</p><p>If you fall too far along the way, the bank sells half of everything at the bottom. If you drop 50% from your best day, investors close your fund, and it's three years before anyone backs you again.</p></section>
   <section><h2>Property</h2><p>You put some money down and borrow the rest. Set the rent, fix places up, and borrow against them to invest more. Bigger buildings open up as you get richer.</p></section>
@@ -585,6 +585,26 @@ const ACT = {
   history: () => { if (looking) return; spot = scrollY; looking = true; turnPicked = g.over ? g.path.length - 1 : g.turn; draw(); scrollTo(0, 0); }, back: () => { looking = null; draw(); scrollTo(0, spot); },
   ask: () => { asking = "restart"; redraw(); }, askretire: () => { asking = "retire"; redraw(); }, keep: () => { asking = false; redraw(); }, retire: () => { E.retire(g); clean(); draw(); scrollTo(0, 0); },
 };
+// Drag the bar to set an amount. The bar follows your finger exactly, and the amount moves in steps of 1%.
+app.addEventListener("pointerdown", (e) => {
+  const el = e.target.closest("[data-pill]"); if (!el || e.button || slide || !g || g.over) return;
+  const n = el.dataset.pill, max = g.fund ? E.limit(n) : 1, min = g.fund ? -max : 0, w0 = E.weight(g, n), before = JSON.stringify(g), wide = el.getBoundingClientRect(), touch = e.pointerType !== "mouse", x0 = e.clientX;
+  const top = g.fund ? Math.max(w0, E.most(g, n, 1)) : Math.min(1, w0 + Math.max(0, g.cash) / Math.max(1, E.investable(g))), low = g.fund ? Math.min(w0, -E.most(g, n, -1)) : 0;
+  let from = null, next = 0, now = w0, last = x0;
+  const show = () => {   // once a frame
+    next = 0; let at = touch ? w0 + (last - from) / wide.width * (max - min) : min + (last - wide.left) / wide.width * (max - min);
+    at = Math.max(low, Math.min(top, at)); if (min < 0 && Math.abs(at) < 0.015 * max / 0.4) at = 0; slide.at = at;
+    const w = Math.round(at * 100) / 100;
+    if (w !== now) { if (!g.fund) g = JSON.parse(before); E.setWeight(g, n, w); now = w; redraw(); }
+    for (const p of app.querySelectorAll(`[data-pill="${CSS.escape(n)}"]`)) { p.classList.add("drag"); p.style.cssText = fill(at, max); }
+  };
+  const begin = () => { from = last; slide = { n, at: w0 }; try { el.setPointerCapture(e.pointerId); } catch {} };
+  const move = (ev) => { if (ev.pointerId !== e.pointerId) return; last = ev.clientX; if (!slide) { if (Math.abs(last - x0) < 5) return; begin(); } if (!next) next = requestAnimationFrame(show); };
+  const stop = (ev) => { if (ev.pointerId !== e.pointerId) return; removeEventListener("pointermove", move); removeEventListener("pointerup", stop); removeEventListener("pointercancel", stop); if (!slide) return; if (next) { cancelAnimationFrame(next); show(); } slide = null; if (JSON.stringify(g) !== before) undo.push(before); redraw(); };
+  addEventListener("pointermove", move); addEventListener("pointerup", stop); addEventListener("pointercancel", stop);
+  if (!touch) { begin(); next = requestAnimationFrame(show); }   // a finger might be scrolling, so wait until it moves sideways
+});
+app.addEventListener("keydown", (e) => { const n = e.target.dataset?.pill, by = { ArrowRight: 0.01, ArrowUp: 0.01, ArrowLeft: -0.01, ArrowDown: -0.01, PageUp: 0.1, PageDown: -0.1 }[e.key]; if (!n || !by) return; e.preventDefault(); act(() => E.setWeight(g, n, E.weight(g, n) + by)); });
 let held = null, holdDone = false;   // press and hold + or - to keep going
 const stepOnce = (n, by) => { const w = E.weight(g, n); return E.setWeight(g, n, Math.round((w + by) * 20) / 20) || E.setWeight(g, n, w + by); };
 document.addEventListener("click", (e) => {
